@@ -65,7 +65,7 @@ func (e Env) openPlace(b rex.Backend, dir string, s startOpts, needsPlace bool) 
 		return nil
 	}
 	if err := b.Show(place); err != nil {
-		if !needsPlace && rex.IsNoClientError(err) {
+		if rex.IsNoClientError(err) {
 			fmt.Println(dir)
 			return nil
 		}

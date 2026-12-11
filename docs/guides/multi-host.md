@@ -50,7 +50,9 @@ rws agents --all --json
 
 Each agent row includes its host label, session ID, block ID, workspace label,
 app name, and live Rex `program_status` (`working`, `idle`, `done`, `blocked`,
-`error`).
+`error`). Discovery via `rws agents` and label-targeted `rws send` requires the
+agent to report Rex OSC 7501 `program_status`; any other terminal pane can still
+be targeted directly by its exact `block_id`.
 
 ## Send messages to agents
 

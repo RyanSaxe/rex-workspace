@@ -255,8 +255,9 @@ printf '%s' "$wt"`
 }
 
 func (e Env) runGC(host string) error {
+	host = normalizeHost(host)
 	if host == "" {
-		return errors.New("pass --host LABEL to prune cached remote clones")
+		return errors.New("pass a remote --host LABEL to prune cached remote clones")
 	}
 	remote := rex.Rex{Host: host}
 	script := `set -eu
@@ -373,7 +374,7 @@ func (e Env) printAgents(host string, all, asJSON bool) error {
 		h := cmp.Or(s.Host, "local")
 		for _, p := range s.Agents() {
 			list = append(list, AgentInfo{
-				Host: h, SessionID: p.Session, BlockID: p.ID, Label: p.Label,
+				Host: h, SessionID: p.Session, BlockID: p.ID, Label: cmp.Or(p.TabName, p.Label),
 				Folder: p.Folder, App: p.App, Title: p.Title, Status: p.Status.String(), Updated: p.Updated,
 			})
 		}

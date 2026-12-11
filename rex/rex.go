@@ -175,8 +175,9 @@ func (r Rex) show(session, window string) error {
 // else the owner whose size it follows and then each client that asked for
 // a size, newest first, and last "" for Rex's own pick of the one app.
 func (r Rex) viewers() []string {
+	var cs []string
 	if r.Client != "" {
-		return []string{r.Client}
+		cs = append(cs, r.Client)
 	}
 	var size struct {
 		Owner   string
@@ -184,10 +185,12 @@ func (r Rex) viewers() []string {
 			ID string `json:"client_id"`
 		}
 	}
-	_ = r.rexJSON(&size, "block", "call", "-s", cmp.Or(r.session, r.block), "-b", r.block, "size")
-	cs := []string{size.Owner}
-	for _, d := range size.Desired {
-		cs = append(cs, d.ID)
+	if r.block != "" {
+		_ = r.rexJSON(&size, "block", "call", "-s", cmp.Or(r.session, r.block), "-b", r.block, "size")
+		cs = append(cs, size.Owner)
+		for _, d := range size.Desired {
+			cs = append(cs, d.ID)
+		}
 	}
 	return append(slices.Compact(slices.DeleteFunc(cs, func(c string) bool { return c == "" })), "")
 }

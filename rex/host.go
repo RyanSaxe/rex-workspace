@@ -229,7 +229,7 @@ func (r Rex) execRemote(cwd string, command []string) (string, error) {
 		if msg == "" {
 			msg = fmt.Sprintf("exit status %d", rc)
 		}
-		return strings.TrimSpace(stdout), fmt.Errorf("remote command %v: %s", command, msg)
+		return strings.TrimSpace(stdout), fmt.Errorf("remote command failed: %s", msg)
 	}
 	return strings.TrimSpace(stdout), nil
 }
@@ -342,6 +342,10 @@ func (r Rex) streamTarGzRemote(remoteRoot string, archive []byte) error {
 	}
 	waitOut, waitErr := r.rex("wait", "-s", made.ID, blockID, "--json")
 	if waitErr != nil {
+		detail, _ := r.rex("capture", "-s", made.ID, "-b", blockID, "--format", "text", "--unwrap", "--trim")
+		if msg := strings.TrimSpace(detail); msg != "" {
+			return fmt.Errorf("remote file sync failed: %s", msg)
+		}
 		return fmt.Errorf("remote file sync failed (%s): %w", waitOut, waitErr)
 	}
 	return nil
@@ -375,7 +379,10 @@ func packTarGz(root string, relPaths []string) ([]byte, error) {
 		_ = gz.Close()
 		return nil, err
 	}
-	return buf.Bytes(), gz.Close()
+	if err := gz.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func addFileToTar(tw *tar.Writer, root, rel string) error {
@@ -444,18 +451,22 @@ func (r Rex) waitForIdle(p Pane, timeout time.Duration) error {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 	args := r.serverArgs("events", "-s", p.Session, "--json")
 	cmd := exec.CommandContext(ctx, "rex", args...) //nolint:gosec // streams events from configured Rex server
 	cmd.Env = cleanRexEnv()
 	out, err := cmd.StdoutPipe()
 	if err != nil {
+		cancel()
 		return err
 	}
 	if err := cmd.Start(); err != nil {
+		cancel()
 		return err
 	}
-	defer func() { _ = cmd.Wait() }()
+	defer func() {
+		cancel()
+		_ = cmd.Wait()
+	}()
 	return scanUntilIdle(ctx, out, p.ID, func() bool {
 		ready, qErr := r.paneIsReady(p)
 		return qErr == nil && ready

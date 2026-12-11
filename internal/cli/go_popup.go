@@ -312,11 +312,12 @@ func (e Env) goOpenAction(b rex.Backend, r popup.Row) tea.Cmd {
 
 func (e Env) goDiffAction(b rex.Backend, r popup.Row) tea.Cmd {
 	d := r.Data.(goRowData)
-	// Uses git's configured pager (core.pager / GIT_PAGER) rather than hardcoding delta.
-	cmd := []string{"git", "-C", d.dir, "diff"}
+	// Uses git's configured pager (core.pager / GIT_PAGER) with LESS=RX so short
+	// diffs stay open instead of quitting immediately under default LESS=FRX.
+	cmd := []string{"env", "LESS=RX", "git", "-C", d.dir, "diff"}
 	if d.wt != nil {
 		if base := worktree.DefaultBranch(d.dir); base != "" {
-			cmd = []string{"git", "-C", d.dir, "diff", base + "...HEAD"}
+			cmd = []string{"env", "LESS=RX", "git", "-C", d.dir, "diff", base + "...HEAD"}
 		}
 	}
 	return popup.Do(func() error { return e.runInTab(b, d.dir, cmd) }, popup.Quit)

@@ -56,7 +56,9 @@ rws send linux-box:dotfiles/bench-gpu "Report p95 latency" --wait-idle --timeout
 ```
 
 - `TARGET` accepts a place label (`PROJECT/NAME`), a host-qualified label
-  (`HOST:PROJECT/NAME`), or an exact Rex `block_id`.
+  (`HOST:PROJECT/NAME`), `HOST:SESSION/BLOCK`, or an exact Rex `block_id`.
+  Place-label lookup matches coding agents reporting Rex OSC 7501
+  `program_status`; pass an exact `block_id` to send to any other pane.
 - `rws send` submits immediately by default; pass `--wait-idle` when you want to
   queue a message until the target agent finishes its current turn.
 - Only message another agent when coordinating work the user asked to split.
