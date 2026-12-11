@@ -101,8 +101,10 @@ func provisionRemoteWorktree(remote rex.Rex, opts remoteNewOpts, main, cacheDir,
 func ensureRemoteRepo(remote rex.Rex, localMain, cacheDir string) error {
 	check := `test -d "$1/.git"`
 	if _, err := remote.Exec("", []string{"/bin/sh", "-c", check, "sh", cacheDir}); err == nil {
-		_, _ = remote.Exec("", []string{"git", "-C", cacheDir, "fetch", "--all", "--prune"})
-		return nil
+		if _, fetchErr := remote.Exec("", []string{"git", "-C", cacheDir, "fetch", "--all", "--prune"}); fetchErr == nil {
+			return nil
+		}
+		return syncRemoteCacheViaBundle(remote, localMain, cacheDir, true)
 	}
 	origin := worktree.OriginURL(localMain)
 	if origin != "" {
@@ -111,10 +113,10 @@ func ensureRemoteRepo(remote rex.Rex, localMain, cacheDir string) error {
 			return nil
 		}
 	}
-	return seedRemoteViaBundle(remote, localMain, cacheDir)
+	return syncRemoteCacheViaBundle(remote, localMain, cacheDir, false)
 }
 
-func seedRemoteViaBundle(remote rex.Rex, localMain, cacheDir string) error {
+func syncRemoteCacheViaBundle(remote rex.Rex, localMain, cacheDir string, existing bool) error {
 	tmpDir, err := os.MkdirTemp("", "rws-bundle-*")
 	if err != nil {
 		return err
@@ -134,6 +136,9 @@ func seedRemoteViaBundle(remote rex.Rex, localMain, cacheDir string) error {
 		return fmt.Errorf("transferring git bundle to %s: %w", remote.Host, err)
 	}
 	script := `mkdir -p "$(dirname "$1")" && git clone "$2/repo.bundle" "$1"`
+	if existing {
+		script = `git -C "$1" fetch "$2/repo.bundle" HEAD && git -C "$1" checkout -f --detach FETCH_HEAD`
+	}
 	_, err = remote.Exec("", []string{"/bin/sh", "-c", script, "sh", cacheDir, remoteTmp})
 	return err
 }
