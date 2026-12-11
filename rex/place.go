@@ -16,11 +16,12 @@ import (
 	"github.com/RyanSaxe/rex-workspace/layout"
 )
 
-type Session struct{ ID, Label string }
+type Session struct{ Host, ID, Label string }
 
-// A Snapshot is every session and pane, read in one `rex do` script call
-// (about 50 ms).
+// A Snapshot is every session and pane on one Rex server, read in one `rex do`
+// script call (about 50 ms).
 type Snapshot struct {
+	Host     string
 	Sessions []Session
 	Panes    []Pane
 }
@@ -30,6 +31,7 @@ type Snapshot struct {
 // label, and TabName is its tab's name when someone named the tab, else "".
 // A detached pane has no Tab.
 type Pane struct {
+	Host               string
 	Session, Label, ID string
 	Tab, TabName       string
 	Focused            bool // where going to its tab lands

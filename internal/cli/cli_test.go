@@ -108,3 +108,63 @@ func TestTabRunsCommandInExistingPlace(t *testing.T) {
 		t.Errorf("tabs = %v, want [[%s %s htop]]", rec.tabs, label, realRepo)
 	}
 }
+
+func TestInitWritesConfigLuaAndSkill(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+
+	env := cli.Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
+	if err := cli.Run(env, []string{"init", "--skill"}, func(string) rex.Backend { return &recorder{} }); err != nil {
+		t.Fatalf("rws init --skill failed: %v", err)
+	}
+	for _, rel := range []string{
+		".config/rws/config.toml",
+		".config/rex/rws.lua",
+		".agents/skills/rws/SKILL.md",
+	} {
+		data, err := os.ReadFile(filepath.Join(home, rel)) //nolint:gosec // reads file created by rws init in temp home
+		if err != nil || len(data) == 0 {
+			t.Errorf("expected non-empty %s: err=%v", rel, err)
+		}
+	}
+}
+
+func TestCustomAgentAndWorktreeRootConfig(t *testing.T) {
+	home := t.TempDir()
+	cfgDir := filepath.Join(home, ".config", "rws")
+	if err := os.MkdirAll(cfgDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	customRoot := filepath.Join(home, "custom-wts")
+	cfg := `agent = "mybot"
+open_as = "session"
+worktree_root = "` + customRoot + `"
+
+[agents.mybot]
+command = "mybot-cli"
+args = ["--auto"]
+prompt_flag = "-p"
+`
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	initRepo(t, repo)
+	t.Chdir(repo)
+
+	env := cli.Env{Home: home, ConfigDir: cfgDir, LayoutsDir: filepath.Join(cfgDir, "layouts"), Worktrees: filepath.Join(home, "worktrees")}
+	rec := &recorder{}
+	if err := cli.Run(env, []string{"new", "feat-1", "--prompt", "ship it"}, func(string) rex.Backend { return rec }); err != nil {
+		t.Fatalf("rws new with custom agent failed: %v", err)
+	}
+	if len(rec.made) != 1 {
+		t.Fatalf("expected 1 session place, got %d", len(rec.made))
+	}
+	if want := "mybot-cli --auto -p 'ship it'"; rec.made[0].panes[0].Run != want {
+		t.Errorf("pane command = %q, want %q", rec.made[0].panes[0].Run, want)
+	}
+	if filepath.Dir(filepath.Dir(rec.made[0].dir)) != customRoot {
+		t.Errorf("worktree created at %s, want under %s", rec.made[0].dir, customRoot)
+	}
+}

@@ -1,3 +1,4 @@
+// Popup dispatch, JSON palette export, and shared formatting helpers for rws pick.
 package cli
 
 import (
@@ -15,7 +16,6 @@ import (
 
 	"github.com/RyanSaxe/rex-workspace/popup"
 	"github.com/RyanSaxe/rex-workspace/rex"
-	"github.com/RyanSaxe/rex-workspace/worktree"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
@@ -35,129 +35,45 @@ func (e Env) runPick(b rex.Backend, name string, asJSON bool) error {
 	if asJSON {
 		return e.printPickJSON(b, name)
 	}
-	p, err := e.buildPopup(b, name)
+	cfg, err := e.loadConfig()
 	if err != nil {
 		return err
+	}
+	p, err := e.buildPopup(b, cfg, name)
+	if err != nil {
+		return err
+	}
+	var draw func() popup.Art
+	if cfg.HeaderImage != "" || cfg.Accent != "" {
+		draw = func() popup.Art { return e.headerArt(cfg, b.Images()) }
 	}
 	var placeholder tea.WindowSizeMsg
 	if _, ok := b.(rex.Rex); ok {
 		placeholder = tea.WindowSizeMsg{Width: 80, Height: 24}
 	}
-	return popup.Run(p, nil, placeholder)
+	return popup.Run(p, draw, placeholder)
 }
 
-func (e Env) buildPopup(b rex.Backend, name string) (popup.Popup, error) {
+func (e Env) buildPopup(b rex.Backend, cfg Config, name string) (popup.Popup, error) {
 	switch name {
-	case "go", "worktrees":
-		return e.worktreesPopup(b), nil
+	case "go":
+		return e.goPopup(b, cfg, goTabFolders), nil
+	case "worktrees":
+		return e.goPopup(b, cfg, goTabWorktrees), nil
 	case "sessions":
-		return e.sessionsPopup(b), nil
+		return e.goPopup(b, cfg, goTabSessions), nil
 	case "agents":
-		return e.agentsPopup(b), nil
+		return e.goPopup(b, cfg, goTabAgents), nil
+	case "files":
+		cwd, err := os.Getwd()
+		if err != nil {
+			return popup.Popup{}, err
+		}
+		return e.filesPopup(b, cfg, cwd), nil
 	case "keys":
 		return e.keysPopup(b), nil
 	default:
-		return popup.Popup{}, fmt.Errorf("unknown popup %q (supported: go, worktrees, sessions, agents, keys)", name)
-	}
-}
-
-func (e Env) worktreesPopup(b rex.Backend) popup.Popup {
-	return popup.Popup{
-		Noun: "worktrees",
-		Tabs: []popup.Tab{{Name: "Worktrees", Empty: "No worktrees."}},
-		Load: func(_ int, _ func([]popup.Row)) ([]popup.Row, error) {
-			wts := e.listWorktrees(b.Snapshot)
-			rows := make([]popup.Row, len(wts))
-			for i, w := range wts {
-				detail := w.Project
-				if w.Branch != "" && w.Branch != w.Name {
-					detail += " · " + w.Branch
-				}
-				if w.Subject != "" {
-					detail += " · " + w.Subject
-				}
-				r := popup.Row{ID: w.Path, Title: w.Name, Detail: detail, Qualifier: relAge(w.Updated), Data: w}
-				if s, ok := rex.ParseStatus(w.State); ok {
-					r.Tag = statusTag(s)
-				}
-				rows[i] = r
-			}
-			return rows, nil
-		},
-		Actions: []popup.Action{
-			{Key: "enter", Help: "open", Run: func(r popup.Row) tea.Cmd {
-				w := r.Data.(worktree.Info)
-				return popup.Do(func() error { return e.openPlace(b, w.Path, startOpts{show: true}, true) }, popup.Quit)
-			}},
-			{Key: "ctrl+x", Help: "remove", Run: func(r popup.Row) tea.Cmd {
-				w := r.Data.(worktree.Info)
-				return func() tea.Msg {
-					if err := e.removeWorktree(b, w.Project+"/"+w.Name, false); err != nil {
-						return popup.Reload(err.Error())
-					}
-					return popup.Reload("removed " + w.Project + "/" + w.Name)
-				}
-			}},
-		},
-	}
-}
-
-func (e Env) sessionsPopup(b rex.Backend) popup.Popup {
-	return popup.Popup{
-		Noun: "sessions",
-		Tabs: []popup.Tab{{Name: "Sessions", Empty: "No Rex sessions."}},
-		Load: func(_ int, _ func([]popup.Row)) ([]popup.Row, error) {
-			s, err := b.Snapshot()
-			if err != nil {
-				return nil, err
-			}
-			statuses := s.Statuses()
-			places := s.Places()
-			rows := make([]popup.Row, len(places))
-			for i, pl := range places {
-				detail := ""
-				if p, ok := s.Landing(pl); ok {
-					detail = tilde(e.Home, p.Folder)
-				}
-				rows[i] = popup.Row{ID: pl.Label, Title: pl.Label, Detail: detail, Tag: statusTag(statuses[pl.Label]), Data: pl}
-			}
-			return rows, nil
-		},
-		Actions: []popup.Action{
-			{Key: "enter", Help: "switch", Run: func(r popup.Row) tea.Cmd {
-				pl := r.Data.(rex.Place)
-				return popup.Do(func() error { return b.Show(pl) }, popup.Quit)
-			}},
-			{Key: "ctrl+x", Help: "close", Run: func(r popup.Row) tea.Cmd {
-				pl := r.Data.(rex.Place)
-				return popup.Do(func() error { return b.Kill(pl) }, popup.Reload("closed "+pl.Label))
-			}},
-		},
-	}
-}
-
-func (e Env) agentsPopup(b rex.Backend) popup.Popup {
-	return popup.Popup{
-		Noun: "agents",
-		Tabs: []popup.Tab{{Name: "Agents", Empty: "No active agents."}},
-		Load: func(_ int, _ func([]popup.Row)) ([]popup.Row, error) {
-			s, err := b.Snapshot()
-			if err != nil {
-				return nil, err
-			}
-			ps := s.Agents()
-			slices.SortFunc(ps, func(a, b rex.Pane) int { return b.Updated.Compare(a.Updated) })
-			rows := make([]popup.Row, len(ps))
-			for i, p := range ps {
-				detail := strings.Join(slices.DeleteFunc([]string{p.Label, tilde(e.Home, p.Folder), p.App}, func(v string) bool { return v == "" }), " · ")
-				rows[i] = popup.Row{ID: p.ID, Title: cmp.Or(p.Title, p.Label), Detail: detail, Qualifier: relAge(p.Updated), Tag: statusTag(p.Status), Data: p}
-			}
-			return rows, nil
-		},
-		Actions: []popup.Action{{Key: "enter", Help: "focus", Run: func(r popup.Row) tea.Cmd {
-			p := r.Data.(rex.Pane)
-			return popup.Do(func() error { return b.Focus(p) }, popup.Quit)
-		}}},
+		return popup.Popup{}, fmt.Errorf("unknown popup %q (supported: go, worktrees, sessions, agents, files, keys)", name)
 	}
 }
 

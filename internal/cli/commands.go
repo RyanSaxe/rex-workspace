@@ -1,11 +1,14 @@
+// CLI command routing and flag parsing for rws.
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/RyanSaxe/rex-workspace/rex"
 	"github.com/RyanSaxe/rex-workspace/worktree"
@@ -89,27 +92,29 @@ func openAsFlag(p parsedFlags) (string, error) {
 	return "", nil
 }
 
+type cmdHandler func(Env, []string, func(string) rex.Backend) error
+
+var commandHandlers = map[string]cmdHandler{
+	"open":   runOpen,
+	"tab":    runTab,
+	"new":    runNew,
+	"pr":     runPR,
+	"ls":     runList,
+	"rm":     runRemove,
+	"gc":     func(env Env, rest []string, _ func(string) rex.Backend) error { return runGCCmd(env, rest) },
+	"agents": func(env Env, rest []string, _ func(string) rex.Backend) error { return runAgentsCmd(env, rest) },
+	"send":   func(env Env, rest []string, _ func(string) rex.Backend) error { return runSendCmd(env, rest) },
+	"agent":  func(env Env, _ []string, _ func(string) rex.Backend) error { return env.printAgent() },
+	"pick":   runPickCmd,
+	"init":   func(env Env, rest []string, _ func(string) rex.Backend) error { return runInitCmd(env, rest) },
+}
+
 func dispatch(env Env, cmd string, rest []string, backend func(string) rex.Backend) error {
-	switch cmd {
-	case "open":
-		return runOpen(env, rest, backend)
-	case "tab":
-		return runTab(env, rest, backend)
-	case "new":
-		return runNew(env, rest, backend)
-	case "pr":
-		return runPR(env, rest, backend)
-	case "ls":
-		return runList(env, rest, backend)
-	case "rm":
-		return runRemove(env, rest, backend)
-	case "agent":
-		return env.printAgent()
-	case "pick":
-		return runPickCmd(env, rest, backend)
-	default:
+	h, ok := commandHandlers[cmd]
+	if !ok {
 		return fmt.Errorf("unknown command %q (run rws --help)", cmd)
 	}
+	return h(env, rest, backend)
 }
 
 func runOpen(env Env, rest []string, backend func(string) rex.Backend) error {
@@ -147,10 +152,10 @@ func runTab(env Env, rest []string, backend func(string) rex.Backend) error {
 }
 
 func runNew(env Env, rest []string, backend func(string) rex.Backend) error {
-	p, err := parseFlags(rest, []string{"agent", "prompt", "base", "layout"}, []string{"tab", "session"})
+	p, err := parseFlags(rest, []string{"agent", "prompt", "base", "layout", "host", "sync"}, []string{"tab", "session"})
 	if err != nil || len(p.pos) != 1 {
 		if err == nil {
-			err = errors.New("usage: rws new NAME [--agent CLI] [--prompt TEXT] [--base REF] [--layout NAME] [--tab | --session] [-- FLAGS...]")
+			err = errors.New("usage: rws new NAME [--host LABEL] [--sync none|ignored|dirty] [--agent CLI] [--prompt TEXT] [--base REF] [--layout NAME] [--tab | --session]")
 		}
 		return err
 	}
@@ -159,6 +164,12 @@ func runNew(env Env, rest []string, backend func(string) rex.Backend) error {
 		return err
 	}
 	s := startOpts{layout: p.vals["layout"], agent: p.vals["agent"], prompt: p.vals["prompt"], flags: p.extra, openAs: openAs}
+	if host := p.vals["host"]; host != "" {
+		return env.newRemoteWorktree(remoteNewOpts{
+			host: host, from: ".", name: p.pos[0], base: p.vals["base"],
+			syncMode: cmp.Or(p.vals["sync"], "ignored"), start: s,
+		})
+	}
 	return env.newWorktree(backend(""), ".", p.pos[0], p.vals["base"], s)
 }
 
@@ -166,7 +177,7 @@ func runPR(env Env, rest []string, backend func(string) rex.Backend) error {
 	p, err := parseFlags(rest, []string{"agent", "prompt", "layout"}, []string{"tab", "session"})
 	if err != nil || len(p.pos) != 1 {
 		if err == nil {
-			err = errors.New("usage: rws pr NUMBER [--agent CLI] [--prompt TEXT] [--layout NAME] [--tab | --session] [-- FLAGS...]")
+			err = errors.New("usage: rws pr NUMBER [--agent CLI] [--prompt TEXT] [--layout NAME] [--tab | --session]")
 		}
 		return err
 	}
@@ -179,44 +190,92 @@ func runPR(env Env, rest []string, backend func(string) rex.Backend) error {
 }
 
 func runList(env Env, rest []string, backend func(string) rex.Backend) error {
-	p, err := parseFlags(rest, nil, []string{"json"})
+	p, err := parseFlags(rest, []string{"host"}, []string{"json", "all"})
 	if err != nil {
 		return err
 	}
-	return env.printWorktrees(backend(""), p.bools["json"])
+	return env.printWorktrees(backend(""), p.vals["host"], p.bools["all"], p.bools["json"])
 }
 
 func runRemove(env Env, rest []string, backend func(string) rex.Backend) error {
-	p, err := parseFlags(rest, nil, []string{"force"})
+	p, err := parseFlags(rest, []string{"host"}, []string{"force"})
 	if err != nil || len(p.pos) != 1 {
 		if err == nil {
-			err = errors.New("usage: rws rm NAME [--force]")
+			err = errors.New("usage: rws rm NAME [--host LABEL] [--force]")
 		}
 		return err
 	}
+	if host := p.vals["host"]; host != "" {
+		return env.removeRemoteWorktree(host, p.pos[0], p.bools["force"])
+	}
 	return env.removeWorktree(backend(""), p.pos[0], p.bools["force"])
+}
+
+func runGCCmd(env Env, rest []string) error {
+	p, err := parseFlags(rest, []string{"host"}, nil)
+	if err != nil {
+		return err
+	}
+	return env.runGC(p.vals["host"])
+}
+
+func runAgentsCmd(env Env, rest []string) error {
+	p, err := parseFlags(rest, []string{"host"}, []string{"all", "json"})
+	if err != nil {
+		return err
+	}
+	return env.printAgents(p.vals["host"], p.bools["all"], p.bools["json"])
+}
+
+func runSendCmd(env Env, rest []string) error {
+	p, err := parseFlags(rest, []string{"timeout"}, []string{"wait-idle"})
+	if err != nil || len(p.pos) < 2 {
+		if err == nil {
+			err = errors.New("usage: rws send TARGET TEXT [--wait-idle] [--timeout 5m]")
+		}
+		return err
+	}
+	timeout := 5 * time.Minute
+	if raw := p.vals["timeout"]; raw != "" {
+		if timeout, err = time.ParseDuration(raw); err != nil {
+			return fmt.Errorf("invalid --timeout %q: %w", raw, err)
+		}
+	}
+	return env.sendToAgent(p.pos[0], strings.Join(p.pos[1:], " "), p.bools["wait-idle"], timeout)
 }
 
 func runPickCmd(env Env, rest []string, backend func(string) rex.Backend) error {
 	p, err := parseFlags(rest, []string{"client"}, []string{"json"})
 	if err != nil || len(p.pos) != 1 {
 		if err == nil {
-			err = errors.New("usage: rws pick go|worktrees|sessions|agents|keys [--json] [--client ID]")
+			err = errors.New("usage: rws pick go|worktrees|sessions|agents|files|keys [--json] [--client ID]")
 		}
 		return err
 	}
 	return env.runPick(backend(p.vals["client"]), p.pos[0], p.bools["json"])
 }
 
-const usageText = `rws — Rex workspace manager for sessions, worktrees, coding agents and popups.
+func runInitCmd(env Env, rest []string) error {
+	p, err := parseFlags(rest, nil, []string{"skill"})
+	if err != nil {
+		return err
+	}
+	return env.runInit(p.bools["skill"])
+}
+
+const usageText = `rws - Rex workspace manager for local and remote worktrees, coding agents and popups.
 
 Usage:
   rws open DIR [--layout NAME] [--tab | --session] [--client ID]
   rws tab DIR -- COMMAND...
-  rws new NAME [--agent CLI] [--prompt TEXT] [--base REF] [--layout NAME] [--tab | --session] [-- FLAGS...]
+  rws new NAME [--host LABEL] [--sync none|ignored|dirty] [--agent CLI] [--prompt TEXT] [--base REF] [--layout NAME] [--tab | --session] [-- FLAGS...]
   rws pr NUMBER [--agent CLI] [--prompt TEXT] [--layout NAME] [--tab | --session] [-- FLAGS...]
-  rws ls [--json]
-  rws rm NAME [--force]
+  rws ls [--host LABEL | --all] [--json]
+  rws rm NAME [--host LABEL] [--force]
+  rws gc --host LABEL
+  rws agents [--host LABEL | --all] [--json]
+  rws send TARGET TEXT [--wait-idle] [--timeout 5m]
   rws agent
-  rws pick go|worktrees|sessions|agents|keys [--json] [--client ID]
+  rws pick go|worktrees|sessions|agents|files|keys [--json] [--client ID]
+  rws init [--skill]
 `

@@ -72,6 +72,29 @@ func CheckedOut(repo, branch string) string {
 	return ""
 }
 
+// Branch returns the current branch name of dir, or "" if detached or not a repo.
+func Branch(dir string) string {
+	b, err := Git(dir, "branch", "--show-current")
+	if err != nil {
+		return ""
+	}
+	return b
+}
+
+// DefaultBranch returns the repository's default branch ref (such as
+// origin/main or main) for diffing a worktree against its base.
+func DefaultBranch(dir string) string {
+	if ref, err := Git(dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil && ref != "" {
+		return ref
+	}
+	for _, candidate := range []string{"origin/main", "origin/master", "main", "master"} {
+		if _, err := Git(dir, "rev-parse", "--verify", "--quiet", candidate); err == nil {
+			return candidate
+		}
+	}
+	return ""
+}
+
 // LastCommit returns the commit timestamp and subject of HEAD in dir.
 func LastCommit(dir string) (time.Time, string) {
 	out, _ := Git(dir, "log", "-1", "--format=%cI%x00%s")
@@ -134,19 +157,14 @@ func IsWorktree(root, dir string) bool {
 	return err == nil
 }
 
-// CopyIgnored copies git-ignored files (such as .env) from main into dir via
-// rsync.
+// CopyIgnored copies git-ignored files (such as .env) from main into dir in
+// pure Go without requiring rsync.
 func CopyIgnored(main, dir string) error {
-	files, err := exec.Command("git", "-C", main, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").Output() //nolint:gosec // invokes git on local main checkout
+	files, err := ListIgnored(main)
 	if err != nil {
-		return fmt.Errorf("listing ignored files: %w", err)
+		return err
 	}
-	rsync := exec.Command("rsync", "-a", "--from0", "--files-from=-", "--", main+"/", dir+"/") //nolint:gosec // invokes rsync between local git worktrees
-	rsync.Stdin = strings.NewReader(string(files))
-	if out, err := rsync.CombinedOutput(); err != nil {
-		return fmt.Errorf("copying ignored files: %s", out)
-	}
-	return nil
+	return CopyRelPaths(main, dir, files)
 }
 
 // DeleteBranch deletes branch from main once merged. Because squash merges

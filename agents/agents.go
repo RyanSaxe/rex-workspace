@@ -1,11 +1,12 @@
-// Package agents handles coding-agent CLI settings, prompt formatting and
-// workspace trust for Claude Code, Codex and Antigravity CLI.
+// Package agents handles coding-agent CLI specs, settings, prompt formatting
+// and workspace trust across built-in and user-configured agent CLIs.
 package agents
 
 import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,30 +15,106 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Known lists the coding-agent CLIs that rex-workspace launches.
-var Known = []string{"claude", "codex", "agy"}
+// Spec defines how rex-workspace launches and passes an initial prompt to a
+// coding-agent CLI.
+type Spec struct {
+	Command      string   `toml:"command"`       // binary name or path; defaults to the agent's map key
+	Args         []string `toml:"args"`          // default CLI flags prepended before user flags
+	PromptFlag   string   `toml:"prompt_flag"`   // e.g. "--", "-i", "-p", or "" for bare positional
+	SettingsKind string   `toml:"settings_kind"` // "claude", "codex", "agy", or ""
+}
 
-// IsKnown reports whether name is one of Known.
+// Known lists the coding-agent CLIs with built-in presets.
+var Known = []string{"claude", "codex", "agy", "pi", "copilot"}
+
+// BuiltinSpecs returns the default launch specifications for popular coding
+// agent CLIs. Callers may override or extend these from config.toml.
+func BuiltinSpecs() map[string]Spec {
+	return map[string]Spec{
+		"claude":  {Command: "claude", PromptFlag: "--", SettingsKind: "claude"},
+		"codex":   {Command: "codex", PromptFlag: "--", SettingsKind: "codex"},
+		"agy":     {Command: "agy", PromptFlag: "-i", SettingsKind: "agy"},
+		"pi":      {Command: "pi", PromptFlag: ""},
+		"copilot": {Command: "copilot", PromptFlag: "-i"},
+	}
+}
+
+// ResolveSpec looks up name in overrides merged over BuiltinSpecs.
+func ResolveSpec(name string, overrides map[string]Spec) (Spec, bool) {
+	specs := BuiltinSpecs()
+	for k, v := range overrides {
+		base := specs[k]
+		if v.Command != "" {
+			base.Command = v.Command
+		} else if base.Command == "" {
+			base.Command = k
+		}
+		if len(v.Args) > 0 {
+			base.Args = v.Args
+		}
+		if v.PromptFlag != "" {
+			base.PromptFlag = v.PromptFlag
+		}
+		if v.SettingsKind != "" {
+			base.SettingsKind = v.SettingsKind
+		}
+		specs[k] = base
+	}
+	spec, ok := specs[name]
+	if ok && spec.Command == "" {
+		spec.Command = name
+	}
+	return spec, ok
+}
+
+// AvailableNames returns sorted agent names from BuiltinSpecs plus overrides.
+func AvailableNames(overrides map[string]Spec) []string {
+	specs := BuiltinSpecs()
+	maps.Copy(specs, overrides)
+	return slices.Sorted(maps.Keys(specs))
+}
+
+// IsKnown reports whether name is one of the built-in agent presets.
 func IsKnown(name string) bool {
 	return slices.Contains(Known, name)
 }
 
-// Names lists Known as prose, such as "claude, codex and agy".
+// Names lists Known as prose, such as "claude, codex, agy, pi and copilot".
 func Names() string {
 	return strings.Join(Known[:len(Known)-1], ", ") + " and " + Known[len(Known)-1]
 }
 
-// PromptArgs returns the CLI words that pass prompt to agent, or nil when
-// prompt is empty. claude and codex take a positional prompt after -- so
-// variadic flags such as --add-dir do not swallow it; agy takes -i.
-func PromptArgs(agent, prompt string) []string {
+// CommandForSpec returns the command words for launching spec with extra flags.
+func CommandForSpec(spec Spec, flags []string) []string {
+	out := make([]string, 0, 1+len(spec.Args)+len(flags))
+	out = append(out, spec.Command)
+	out = append(out, spec.Args...)
+	return append(out, flags...)
+}
+
+// PromptArgsForSpec returns the CLI words that pass prompt to spec, or nil when
+// prompt is empty.
+func PromptArgsForSpec(spec Spec, prompt string) []string {
 	if prompt == "" {
 		return nil
 	}
-	if agent == "agy" {
-		return []string{"-i", prompt}
+	if spec.PromptFlag == "" {
+		return []string{prompt}
 	}
-	return []string{"--", prompt}
+	return []string{spec.PromptFlag, prompt}
+}
+
+// PromptArgs returns the CLI words that pass prompt to a built-in agent, or
+// nil when prompt is empty.
+func PromptArgs(agent, prompt string) []string {
+	spec, ok := ResolveSpec(agent, nil)
+	if !ok {
+		if prompt == "" {
+			return nil
+		}
+		return []string{"--", prompt}
+	}
+	return PromptArgsForSpec(spec, prompt)
 }
 
 // AntigravitySettingsPath returns the path to Antigravity's settings.json,

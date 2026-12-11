@@ -96,3 +96,37 @@ func TestTrustFolderPreservesConfigsAndWaitsForLock(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinAndCustomAgentSpecs(t *testing.T) {
+	names := agents.AvailableNames(nil)
+	for _, want := range []string{"agy", "claude", "codex", "copilot", "pi"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("AvailableNames() = %v, missing %q", names, want)
+		}
+	}
+
+	piSpec, ok := agents.ResolveSpec("pi", nil)
+	if !ok {
+		t.Fatal("ResolveSpec(pi) returned not found")
+	}
+	if got := agents.CommandForSpec(piSpec, []string{"--fast"}); !slices.Equal(got, []string{"pi", "--fast"}) {
+		t.Errorf("CommandForSpec(pi) = %v", got)
+	}
+	if got := agents.PromptArgsForSpec(piSpec, "fix bug"); !slices.Equal(got, []string{"fix bug"}) {
+		t.Errorf("PromptArgsForSpec(pi) = %v", got)
+	}
+
+	custom := map[string]agents.Spec{
+		"aider": {Command: "aider", Args: []string{"--yes"}, PromptFlag: "--message"},
+	}
+	spec, ok := agents.ResolveSpec("aider", custom)
+	if !ok {
+		t.Fatal("ResolveSpec(aider) returned not found")
+	}
+	if got := agents.CommandForSpec(spec, []string{"--model", "sonnet"}); !slices.Equal(got, []string{"aider", "--yes", "--model", "sonnet"}) {
+		t.Errorf("CommandForSpec(aider) = %v", got)
+	}
+	if got := agents.PromptArgsForSpec(spec, "refactor"); !slices.Equal(got, []string{"--message", "refactor"}) {
+		t.Errorf("PromptArgsForSpec(aider) = %v", got)
+	}
+}

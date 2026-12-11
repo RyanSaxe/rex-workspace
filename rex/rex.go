@@ -27,41 +27,50 @@ import (
 // doesn't know, and the failed or done records you were looking at when they
 // came in, each by its pane's ID and its time.
 type Rex struct {
+	Host                 string
 	Client               string
 	Shown                string
 	Seen                 map[string]time.Time
 	session, block, term string
 }
 
-// rex never starts a server: it only works with the one Rex already runs.
-func rex(args ...string) (string, error) {
-	return run("rex", append([]string{"--autostart=false"}, args...)...)
+func (r Rex) serverArgs(args ...string) []string {
+	prefix := []string{"--autostart=false"}
+	if r.Host != "" {
+		prefix = append(prefix, "-S", r.Host)
+	}
+	return append(prefix, args...)
 }
 
-func rexJSON(v any, args ...string) error {
-	out, err := rex(args...)
+// rex never starts a server: it only works with the one Rex already runs.
+func (r Rex) rex(args ...string) (string, error) {
+	return run("rex", r.serverArgs(args...)...)
+}
+
+func (r Rex) rexJSON(v any, args ...string) error {
+	out, err := r.rex(args...)
 	if err == nil {
 		err = json.Unmarshal([]byte(out), v)
 	}
 	return err
 }
 
-func (Rex) Create(label, dir string, panes []layout.Pane) (Place, error) {
+func (r Rex) Create(label, dir string, panes []layout.Pane) (Place, error) {
 	var made struct {
 		ID      string `json:"session_id"`
 		Windows []struct {
 			Blocks []string `json:"block_ids"`
 		} `json:"initial_windows"`
 	}
-	if err := rexJSON(&made, "new", label, "-c", dir, "--json"); err != nil {
+	if err := r.rexJSON(&made, "new", label, "-c", dir, "--json"); err != nil {
 		return Place{}, err
 	}
-	return Place{Label: label, Session: made.ID, Whole: true}, rexLayOut(made.ID, made.Windows[0].Blocks[0], dir, panes)
+	return Place{Label: label, Session: made.ID, Whole: true}, r.rexLayOut(made.ID, made.Windows[0].Blocks[0], dir, panes)
 }
 
 // CreateTab leaves the session's active tab as it is, until a pane in the
 // layout takes the focus or Show selects the tab.
-func (Rex) CreateTab(session, name, dir string, panes []layout.Pane) (Place, error) {
+func (r Rex) CreateTab(session, name, dir string, panes []layout.Pane) (Place, error) {
 	args := []string{"window", "new", "-s", session}
 	if name != "" {
 		args = append(args, name)
@@ -70,22 +79,22 @@ func (Rex) CreateTab(session, name, dir string, panes []layout.Pane) (Place, err
 		Window string   `json:"window_id"`
 		Blocks []string `json:"block_ids"`
 	}
-	if err := rexJSON(&made, append(args, "-c", dir, "--focus=false", "--json")...); err != nil {
+	if err := r.rexJSON(&made, append(args, "-c", dir, "--focus=false", "--json")...); err != nil {
 		return Place{}, err
 	}
 	p := Place{Label: name, Session: session, Tab: made.Window, Tabs: []string{made.Window}, Named: name != ""}
-	return p, rexLayOut(session, made.Blocks[0], dir, panes)
+	return p, r.rexLayOut(session, made.Blocks[0], dir, panes)
 }
 
 // rexLayOut splits session's block first into panes and types each one's
 // command.
-func rexLayOut(s, first, dir string, panes []layout.Pane) error {
+func (r Rex) rexLayOut(s, first, dir string, panes []layout.Pane) error {
 	blocks := []string{first}
 	for _, p := range panes[1:] {
 		var split struct {
 			Blocks []string `json:"block_ids"`
 		}
-		if err := rexJSON(&split, "split", "-s", s, "-b", blocks[len(blocks)-1], "--split", p.Split,
+		if err := r.rexJSON(&split, "split", "-s", s, "-b", blocks[len(blocks)-1], "--split", p.Split,
 			"--ratio", strconv.Itoa(p.Size), "-c", dir, "--focus=false", "--json"); err != nil {
 			return err
 		}
@@ -94,7 +103,7 @@ func rexLayOut(s, first, dir string, panes []layout.Pane) error {
 	var err error
 	do := func(args ...string) {
 		if err == nil {
-			_, err = rex(args...)
+			_, err = r.rex(args...)
 		}
 	}
 	for i, p := range panes {
@@ -129,7 +138,7 @@ func (r Rex) show(session, window string) error {
 		if c != "" {
 			args = append([]string{"-C", c}, selection...)
 		}
-		if _, err = rex(args...); err == nil {
+		if _, err = r.rex(args...); err == nil {
 			return nil
 		}
 	}
@@ -149,7 +158,7 @@ func (r Rex) viewers() []string {
 			ID string `json:"client_id"`
 		}
 	}
-	_ = rexJSON(&size, "block", "call", "-s", cmp.Or(r.session, r.block), "-b", r.block, "size")
+	_ = r.rexJSON(&size, "block", "call", "-s", cmp.Or(r.session, r.block), "-b", r.block, "size")
 	cs := []string{size.Owner}
 	for _, d := range size.Desired {
 		cs = append(cs, d.ID)
@@ -159,7 +168,7 @@ func (r Rex) viewers() []string {
 
 // Tab names the tab after the place when the place's tabs are named, so it
 // is one of them, and makes it in the background, as CreateTab does.
-func (Rex) Tab(p Place, dir string, args ...string) (Place, error) {
+func (r Rex) Tab(p Place, dir string, args ...string) (Place, error) {
 	window := []string{"window", "new", "-s", p.Session}
 	if p.Named {
 		window = append(window, p.Label)
@@ -167,7 +176,7 @@ func (Rex) Tab(p Place, dir string, args ...string) (Place, error) {
 	var made struct {
 		Window string `json:"window_id"`
 	}
-	err := rexJSON(&made, append(append(window, "-c", dir, "--focus=false", "--json", "--"), args...)...)
+	err := r.rexJSON(&made, append(append(window, "-c", dir, "--focus=false", "--json", "--"), args...)...)
 	return Place{Label: p.Label, Session: p.Session, Tab: made.Window, Tabs: []string{made.Window}, Named: p.Named}, err
 }
 
@@ -175,7 +184,7 @@ func (Rex) Tab(p Place, dir string, args ...string) (Place, error) {
 // program, and rex closes the tabs it's given one at a time.
 func (r Rex) Kill(p Place) error {
 	if p.Whole {
-		_, err := rex("kill", p.Session)
+		_, err := r.rex("kill", p.Session)
 		return err
 	}
 	var view struct {
@@ -188,7 +197,7 @@ func (r Rex) Kill(p Place) error {
 			}
 		}
 	}
-	if err := rexJSON(&view, "window", "ls", "-s", p.Session, "--json"); err != nil {
+	if err := r.rexJSON(&view, "window", "ls", "-s", p.Session, "--json"); err != nil {
 		return err
 	}
 	own := "" // the tab this program runs in, floats such as a popup included
@@ -205,7 +214,7 @@ func (r Rex) Kill(p Place) error {
 	if i := slices.Index(tabs, own); i >= 0 {
 		tabs = append(slices.Delete(tabs, i, i+1), own)
 	}
-	_, err := rex(append([]string{"window", "close", "-s", p.Session}, tabs...)...)
+	_, err := r.rex(append([]string{"window", "close", "-s", p.Session}, tabs...)...)
 	return err
 }
 
@@ -225,17 +234,20 @@ func (r Rex) Snapshot() (Snapshot, error) {
 			Shown                                                        luaList[time.Time]
 		}]
 	}
-	cmd := exec.Command("rex", "--autostart=false", "do", "-")
+	cmd := exec.Command("rex", r.serverArgs("do", "-")...) //nolint:gosec // invokes local rex binary targeting configured server
 	cmd.Stdin = strings.NewReader(snapshotScript)
 	out, err := output(cmd)
 	if err == nil {
 		err = json.Unmarshal([]byte(out), &read)
 	}
-	s := Snapshot{Sessions: read.Sessions}
+	s := Snapshot{Host: r.Host, Sessions: read.Sessions}
+	for i := range s.Sessions {
+		s.Sessions[i].Host = r.Host
+	}
 	for _, p := range read.Panes {
 		status, _ := ParseStatus(p.Status)
 		pane := Pane{
-			Session: p.Session, Label: p.Label, ID: p.ID, Tab: p.Tab, TabName: p.TabName,
+			Host: r.Host, Session: p.Session, Label: p.Label, ID: p.ID, Tab: p.Tab, TabName: p.TabName,
 			Focused: p.Focused, Landing: p.Landing, Visible: p.Visible,
 			Program: p.Program, Folder: p.Folder, Status: status, App: p.App, Title: p.Title, Updated: p.Updated,
 		}
@@ -290,7 +302,7 @@ func (r Rex) Focus(p Pane) error {
 		if c != "" {
 			args = append([]string{"-C", c}, args...)
 		}
-		cmd := exec.Command("rex", append([]string{"--autostart=false"}, args...)...) //nolint:gosec // invokes local rex binary with mux IDs
+		cmd := exec.Command("rex", r.serverArgs(args...)...) //nolint:gosec // invokes local rex binary with mux IDs
 		cmd.Stdin = strings.NewReader(focusScript)
 		if _, err = output(cmd); err == nil {
 			return nil
@@ -299,11 +311,11 @@ func (r Rex) Focus(p Pane) error {
 	return err
 }
 
-func (Rex) Capture(p Pane) (string, error) {
-	return rex("capture", "-s", p.Session, "-b", p.ID, "--format", "vt", "--trim")
+func (r Rex) Capture(p Pane) (string, error) {
+	return r.rex("capture", "-s", p.Session, "-b", p.ID, "--format", "vt", "--trim")
 }
 
-func (r Rex) Inside() bool { return r.block != "" }
+func (r Rex) Inside() bool { return r.block != "" || r.Host != "" }
 
 func (r Rex) Current() (string, error) {
 	if r.session != "" {
@@ -315,7 +327,7 @@ func (r Rex) Current() (string, error) {
 	var s struct {
 		ID string `json:"session_id"`
 	}
-	if err := rexJSON(&s, "session", "inspect", r.block, "--json"); err != nil {
+	if err := r.rexJSON(&s, "session", "inspect", r.block, "--json"); err != nil {
 		return "", err
 	}
 	return s.ID, nil
@@ -349,14 +361,14 @@ func (r Rex) Keymap() ([]Binding, map[string]string, error) {
 		Bindings []Binding
 		Actions  []action // the server's
 	}
-	if err := rexJSON(&keymap, "keymap", "--json"); err != nil {
+	if err := r.rexJSON(&keymap, "keymap", "--json"); err != nil {
 		return nil, nil, err
 	}
 	// When the app can't be asked, such as after it quit, its actions go by
 	// their names.
 	var app struct{ Actions []action }
 	if r.Client != "" {
-		_ = rexJSON(&app, "-C", r.Client, "actions", "--json")
+		_ = r.rexJSON(&app, "-C", r.Client, "actions", "--json")
 	}
 	titles := map[string]string{}
 	for _, a := range slices.Concat(app.Actions, keymap.Actions) {
@@ -369,7 +381,7 @@ func (r Rex) Keymap() ([]Binding, map[string]string, error) {
 
 // App is the Rex app on this Mac, the client a key outside every terminal
 // means.
-func (Rex) App() (string, error) {
+func (r Rex) App() (string, error) {
 	var ls struct {
 		Clients []struct {
 			ID    string `json:"client_id"`
@@ -377,7 +389,7 @@ func (Rex) App() (string, error) {
 			Info  struct{ Kind, Platform string }
 		}
 	}
-	if err := rexJSON(&ls, "client", "ls", "--json"); err != nil {
+	if err := r.rexJSON(&ls, "client", "ls", "--json"); err != nil {
 		return "", err
 	}
 	for _, c := range ls.Clients {

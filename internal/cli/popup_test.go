@@ -1,0 +1,106 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/RyanSaxe/rex-workspace/layout"
+	"github.com/RyanSaxe/rex-workspace/popup"
+	"github.com/RyanSaxe/rex-workspace/rex"
+	"github.com/RyanSaxe/rex-workspace/worktree"
+)
+
+type stubBackend struct {
+	rex.Backend
+	snap    rex.Snapshot
+	capture string
+}
+
+func (s *stubBackend) Snapshot() (rex.Snapshot, error) { return s.snap, nil }
+
+func (s *stubBackend) Capture(rex.Pane) (string, error) { return s.capture, nil }
+func (s *stubBackend) Inside() bool                     { return true }
+func (s *stubBackend) Create(string, string, []layout.Pane) (rex.Place, error) {
+	return rex.Place{}, nil
+}
+
+func seedDemoRepo(t *testing.T) (home, proj string) {
+	t.Helper()
+	home = t.TempDir()
+	proj = filepath.Join(home, "Projects", "demo")
+	if err := os.MkdirAll(proj, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range worktree.GitHookEnv {
+		t.Setenv(v, "")
+		_ = os.Unsetenv(v)
+	}
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "seed"},
+	} {
+		if _, err := worktree.Git(proj, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(proj, "hello world.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return home, proj
+}
+
+func TestGoPopupLoadAndPreview(t *testing.T) {
+	home, proj := seedDemoRepo(t)
+	env := Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
+	cfg := Config{OpenAs: "tab", SyntaxTheme: "terminal16", ScanRoots: []string{filepath.Join(home, "Projects")}}
+	b := &stubBackend{
+		snap: rex.Snapshot{
+			Sessions: []rex.Session{{ID: "s1", Label: "Projects/demo"}},
+			Panes:    []rex.Pane{{Session: "s1", Label: "Projects/demo", ID: "b1", Folder: proj, App: "claude", Status: rex.Working, Landing: true}},
+		},
+		capture: "agent output line\n",
+	}
+
+	gp := env.goPopup(b, cfg, goTabFolders)
+	folderRows, err := gp.Load(goTabFolders, nil)
+	if err != nil || len(folderRows) != 1 || folderRows[0].Title != "demo" {
+		t.Fatalf("Folders tab rows = %+v (%v)", folderRows, err)
+	}
+	prev, err := gp.Fetch(folderRows[0])
+	if err != nil || !strings.Contains(prev.(string), "hello world.go") {
+		t.Fatalf("Folder preview = %#v (%v)", prev, err)
+	}
+	agentRows, err := gp.Load(goTabAgents, nil)
+	if err != nil || len(agentRows) != 1 {
+		t.Fatalf("Agents tab rows = %+v (%v)", agentRows, err)
+	}
+	agentPrev, err := gp.Fetch(agentRows[0])
+	if err != nil || !strings.Contains(string(agentPrev.(popup.Screen)), "agent output line") {
+		t.Fatalf("Agent preview = %#v (%v)", agentPrev, err)
+	}
+}
+
+func TestFilesPopupPreviewAndCustomCommand(t *testing.T) {
+	home, proj := seedDemoRepo(t)
+	env := Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
+	cfg := Config{OpenAs: "tab", SyntaxTheme: "terminal16"}
+	b := &stubBackend{}
+
+	fp := env.filesPopup(b, cfg, proj)
+	fileRows, err := fp.Load(0, nil)
+	if err != nil || len(fileRows) != 1 || fileRows[0].Title != "hello world.go" {
+		t.Fatalf("Files tab rows = %+v (%v)", fileRows, err)
+	}
+	hlPrev, err := fp.Fetch(fileRows[0])
+	if err != nil || !strings.Contains(hlPrev.(string), "package") {
+		t.Fatalf("Chroma file preview = %#v (%v)", hlPrev, err)
+	}
+
+	cfg.FilePreview = "head -n 1 {file}"
+	customPrev, err := env.filesPopup(b, cfg, proj).Fetch(fileRows[0])
+	if err != nil || strings.TrimSpace(customPrev.(string)) != "package main" {
+		t.Fatalf("Custom file_preview = %#v (%v)", customPrev, err)
+	}
+}
