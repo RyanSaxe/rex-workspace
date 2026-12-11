@@ -17,8 +17,8 @@ open_as = "tab"
 # editor = "nvim"
 # syntax_theme = "terminal16"
 # file_preview = "bat --color=always --style=numbers --line-range=:500 {file}"
-# header_image = "~/.config/rws/logo.png"
-# accent = "#89b4fa"
+# header_image = "auto" # "auto" (local Rexie), "none", or "~/path/to/art.png"
+# accent = "#89b4fa"    # overrides the accent detected from header_image
 `
 
 func (e Env) runInit(installSkill bool) error {

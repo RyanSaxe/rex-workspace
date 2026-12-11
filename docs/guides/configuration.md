@@ -36,8 +36,16 @@ syntax_theme = "terminal16"
 # highlighting. {file} is passed safely as "$1" to /bin/sh.
 # file_preview = "bat --color=always --style=numbers --line-range=:500 {file}"
 
-# Optional PNG header image (rendered via Kitty graphics) and hex accent color.
-# header_image = "~/.config/rws/logo.png"
+# Popup header art (rendered via Kitty graphics in the top-right corner):
+# - "auto" (default): uses Rexie from your local Rex.app on macOS (cached in
+#   ~/.cache/rws/rexie.png), or no art on hosts without Rex.app.
+# - "none": disables header art and keeps the terminal's ANSI color 4 accent.
+# - "~/path/to/art.png": draws a custom PNG and auto-detects a matching accent.
+header_image = "auto"
+
+# Optional hex accent override (for example "#89b4fa"). When omitted, rws picks
+# a readable accent from header_image, or uses terminal ANSI color 4 when no
+# header art is shown.
 # accent = "#89b4fa"
 ```
 

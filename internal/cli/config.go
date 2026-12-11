@@ -6,16 +6,12 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/png" // decode PNG header images configured in config.toml
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/BurntSushi/toml"
 	"github.com/RyanSaxe/rex-workspace/agents"
-	"github.com/RyanSaxe/rex-workspace/kitty"
-	"github.com/RyanSaxe/rex-workspace/popup"
 )
 
 // Config holds user defaults loaded from ~/.config/rws/config.toml.
@@ -37,6 +33,7 @@ type Config struct {
 type Env struct {
 	Home        string
 	ConfigDir   string
+	CacheDir    string
 	LayoutsDir  string
 	Worktrees   string
 	Interactive bool
@@ -45,16 +42,18 @@ type Env struct {
 func defaultEnv() Env {
 	home, _ := os.UserHomeDir()
 	cfgDir := cmp.Or(os.Getenv("RWS_CONFIG_DIR"), filepath.Join(cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config")), "rws"))
+	cacheDir := filepath.Join(cmp.Or(os.Getenv("XDG_CACHE_HOME"), filepath.Join(home, ".cache")), "rws")
 	return Env{
 		Home:       home,
 		ConfigDir:  cfgDir,
+		CacheDir:   cacheDir,
 		LayoutsDir: filepath.Join(cfgDir, "layouts"),
 		Worktrees:  filepath.Join(home, "worktrees"),
 	}
 }
 
 func (e Env) loadConfig() (Config, error) {
-	c := Config{OpenAs: "tab", SyntaxTheme: "terminal16"}
+	c := Config{OpenAs: "tab", SyntaxTheme: "terminal16", HeaderImage: "auto"}
 	path := filepath.Join(e.ConfigDir, "config.toml")
 	if _, err := toml.DecodeFile(path, &c); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -111,30 +110,6 @@ func (e Env) bookmarks(c Config) []string {
 		}
 	}
 	return list
-}
-
-func (e Env) headerArt(c Config, term kitty.Terminal) popup.Art {
-	art := popup.Art{Accent: c.Accent}
-	if c.HeaderImage == "" || !term.Draws {
-		return art
-	}
-	imgPath := expandHome(e.Home, c.HeaderImage)
-	raw, err := os.ReadFile(imgPath) //nolint:gosec // reads user-configured header PNG from config.toml
-	if err != nil {
-		return art
-	}
-	cfg, _, err := image.DecodeConfig(strings.NewReader(string(raw)))
-	if err != nil || cfg.Height == 0 {
-		return art
-	}
-	rows := 2
-	cols := max(2, (cfg.Width*rows*2+cfg.Height-1)/cfg.Height)
-	id := kitty.ID(0x525753)
-	art.Setup = term.Image(raw, id, cols, rows)
-	art.Cells = kitty.Placeholders(id, cols, rows)
-	art.Cols = cols
-	art.Rows = rows
-	return art
 }
 
 func expandHome(home, p string) string {

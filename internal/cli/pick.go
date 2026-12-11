@@ -44,7 +44,7 @@ func (e Env) runPick(b rex.Backend, name string, asJSON bool) error {
 		return err
 	}
 	var draw func() popup.Art
-	if cfg.HeaderImage != "" || cfg.Accent != "" {
+	if !strings.EqualFold(strings.TrimSpace(cfg.HeaderImage), "none") || cfg.Accent != "" {
 		draw = func() popup.Art { return e.headerArt(cfg, b.Images()) }
 	}
 	var placeholder tea.WindowSizeMsg
