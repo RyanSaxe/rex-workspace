@@ -82,6 +82,19 @@ func TestGoPopupLoadAndPreview(t *testing.T) {
 	}
 }
 
+func TestAgentsTabExcludesFolderActions(t *testing.T) {
+	home, proj := seedDemoRepo(t)
+	env := Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
+	b := &stubBackend{}
+	gp := env.goPopup(b, Config{OpenAs: "tab"}, goTabAgents)
+	row := popup.Row{ID: "agent:b1", Data: goRowData{tab: goTabAgents, dir: proj}}
+	for _, a := range gp.Actions {
+		if a.Key != "enter" && a.When != nil && a.When(goTabAgents, row) {
+			t.Errorf("Agents tab unexpectedly enables action %q (%s)", a.Key, a.Help)
+		}
+	}
+}
+
 func TestFilesPopupPreviewAndCustomCommand(t *testing.T) {
 	home, proj := seedDemoRepo(t)
 	env := Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}

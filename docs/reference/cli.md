@@ -22,11 +22,13 @@
 Inside `rws pick go` (and `worktrees`, `sessions`, `agents`):
 
 - `Tab` / `Shift-Tab`: switch tabs (`Folders`, `Worktrees`, `Sessions`, `Agents`)
-- `Enter`: open folder/worktree, switch to session, or focus agent pane
-- `Ctrl-F`: push the 3-tab `Files` popup (`Files`, `Hidden`, `Ignored`) for the
-  selected row's directory
-- `Ctrl-G`: open `git diff` (using git's configured pager) in a Rex tab
-- `Ctrl-X`: remove selected worktree or close selected session
+- `Enter`: go to the selected folder, worktree, session, or agent pane
+- `Ctrl-F`: push the 3-tab `Files` popup (`Files`, `Hidden`, `Ignored`) on
+  `Folders`, `Worktrees`, or `Sessions`
+- `Ctrl-G`: open `git diff` (using git's configured pager) in a Rex tab on
+  `Folders`, `Worktrees`, or `Sessions`
+- `Ctrl-X`: remove the selected worktree (`Worktrees`) or close the selected
+  session (`Sessions`)
 - `Ctrl-U` / `Ctrl-D`: scroll the preview pane
 - `Esc`: pop the top popup or close
 

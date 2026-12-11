@@ -273,21 +273,25 @@ func gitSummary(dir string) string {
 }
 
 func (e Env) goActions(b rex.Backend, cfg Config) []popup.Action {
-	hasDir := func(_ int, r popup.Row) bool {
+	hasFolder := func(tab int, r popup.Row) bool {
+		if tab == goTabAgents {
+			return false
+		}
 		d, ok := r.Data.(goRowData)
 		return ok && d.dir != ""
 	}
-	canClose := func(tab int, _ popup.Row) bool {
-		return tab == goTabWorktrees || tab == goTabSessions
+	onTab := func(want int) func(int, popup.Row) bool {
+		return func(tab int, _ popup.Row) bool { return tab == want }
 	}
 	return []popup.Action{
-		{Key: "enter", Help: "open", Run: func(r popup.Row) tea.Cmd { return e.goOpenAction(b, r) }},
-		{Key: "ctrl+f", Help: "files", When: hasDir, Run: func(r popup.Row) tea.Cmd {
+		{Key: "enter", Help: "go", Run: func(r popup.Row) tea.Cmd { return e.goOpenAction(b, r) }},
+		{Key: "ctrl+f", Help: "files", When: hasFolder, Run: func(r popup.Row) tea.Cmd {
 			d := r.Data.(goRowData)
 			return popup.Push(e.filesPopup(b, cfg, d.dir))
 		}},
-		{Key: "ctrl+g", Help: "diff", When: hasDir, Run: func(r popup.Row) tea.Cmd { return e.goDiffAction(b, r) }},
-		{Key: "ctrl+x", Help: "close/remove", When: canClose, Run: func(r popup.Row) tea.Cmd { return e.goCloseAction(b, r) }},
+		{Key: "ctrl+g", Help: "diff", When: hasFolder, Run: func(r popup.Row) tea.Cmd { return e.goDiffAction(b, r) }},
+		{Key: "ctrl+x", Help: "remove", When: onTab(goTabWorktrees), Run: func(r popup.Row) tea.Cmd { return e.goCloseAction(b, r) }},
+		{Key: "ctrl+x", Help: "close", When: onTab(goTabSessions), Run: func(r popup.Row) tea.Cmd { return e.goCloseAction(b, r) }},
 	}
 }
 
