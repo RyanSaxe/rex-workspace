@@ -6,19 +6,47 @@ on:
   pull_request:
 
 jobs:
-  go:
+  check:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/prek
+          key: prek-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      # Go: install golangci-lint only so prek runs both fmt and run.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.15.0
+          install-only: true
+
+      # Lua: install pinned stylua, emmylua_check and luacheck for prek.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: stylua@2.1.0
+      - name: Install emmylua_check and luacheck
+        run: |
+          version=0.14.0
+          url="https://github.com/EmmyLuaLs/emmylua-analyzer-rust/releases/download/${version}/emmylua_check-linux-x64.tar.gz"
+          curl -fsSL "$url" | tar -xz -C /usr/local/bin
+          sudo apt-get update && sudo apt-get install -y lua-check
+
+      - run: uvx prek@0.5.11 run --all-files --show-diff-on-failure
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: true
-      - name: go vet
-        run: go vet ./...
-      - name: go test
-        run: go test -race -v ./...
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v7
-        with:
-          version: v2.15.0
+      - run: go test -race ./...

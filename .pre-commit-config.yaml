@@ -1,38 +1,80 @@
+# prek runs these before each commit, and CI runs `prek run --all-files`.
+# Formatters fix files rather than only reporting them.
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
       - id: end-of-file-fixer
       - id: trailing-whitespace
       - id: check-merge-conflict
       - id: check-added-large-files
+        # CI's checkout stages nothing, so check every file it is given.
+        args: [--enforce-all]
+
+  - repo: https://github.com/rvben/rumdl-pre-commit
+    rev: v0.3.4
+    hooks:
+      - id: rumdl-check
+        args: [--fix]
 
   - repo: local
     hooks:
-      - id: rumdl-check
-        name: rumdl check
-        entry: rumdl check
+      - id: max-file-lines
+        name: max-file-lines
+        # Hard 1,000-line cap on source files; skips lockfiles, generated,
+        # minified, SVG, JSON, data and Markdown files.
+        entry: >-
+          python3 -c 'import pathlib, re, sys;
+          skip_ext = {".lock", ".svg", ".json", ".jsonc", ".csv", ".tsv", ".jsonl", ".ndjson", ".sql", ".xml", ".md", ".mdx", ".markdown", ".map", ".snap", ".po", ".pot"};
+          skip_re = re.compile(r"(^|/)([^/]+-lock\.[^/]+|[^/]+\.(min|generated|gen)\.[^/]+|[^/]+_pb2\.py|[^/]+\.pb\.go)$");
+          bad = [];
+          [bad.append((p, n)) for p in sys.argv[1:]
+           if pathlib.Path(p).suffix.lower() not in skip_ext and not skip_re.search(p)
+           and (n := sum(1 for _ in pathlib.Path(p).open("rb"))) > 1000];
+          [print(f"{p}: {n} lines (limit 1000) - split this file along a domain boundary.", file=sys.stderr) for p, n in bad];
+          sys.exit(1 if bad else 0)'
+        language: python
+        types: [text]
+
+  # Go
+  - repo: local
+    hooks:
+      - id: golangci-lint-fmt
+        name: golangci-lint-fmt
+        entry: golangci-lint fmt
         language: system
-        types: [markdown]
+        files: \.go$
+        pass_filenames: false
       - id: golangci-lint
         name: golangci-lint
-        entry: golangci-lint run ./...
+        entry: golangci-lint run
         language: system
-        types: [go]
+        files: (\.go$|^go\.(mod|sum)$|^\.golangci\.yml$)
         pass_filenames: false
-      - id: go-test
-        name: go test
-        entry: go test -race ./...
+      - id: go-mod-tidy
+        name: go-mod-tidy
+        entry: go mod tidy -diff
         language: system
-        types: [go]
+        files: ^go\.(mod|sum)$
         pass_filenames: false
+
+  # Lua
+  - repo: local
+    hooks:
       - id: stylua
         name: stylua
-        entry: stylua --check
+        entry: stylua
         language: system
-        types: [lua]
-      - id: nixfmt
-        name: nixfmt
-        entry: nixfmt --check
+        files: \.lua$
+      - id: emmylua-check
+        name: emmylua-check
+        entry: emmylua_check .
         language: system
-        files: '\.nix$'
+        files: (\.lua$|^\.emmyrc\.json$)
+        pass_filenames: false
+      - id: luacheck-complexity
+        name: luacheck (complexity)
+        # Only code 561 (cyclomatic complexity); emmylua_check owns static analysis.
+        entry: luacheck --no-config --only 561 --max-cyclomatic-complexity 10
+        language: system
+        files: \.lua$
