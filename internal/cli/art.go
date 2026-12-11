@@ -201,6 +201,20 @@ type hsvColor struct{ h, s, v float64 }
 
 const hueBucketCount = 24
 
+// ansiThemeHues maps non-red ANSI theme slots (green, yellow, blue, magenta,
+// cyan) to reference RGB tones so dominantAccent snaps any header_image's
+// OKLab hue to the user's own active terminal theme color (light or dark).
+var ansiThemeHues = []struct {
+	code string
+	rgb  [3]float64
+}{
+	{"2", [3]float64{0.65, 0.89, 0.63}}, // green
+	{"3", [3]float64{0.98, 0.89, 0.69}}, // yellow
+	{"4", [3]float64{0.54, 0.71, 0.98}}, // blue
+	{"5", [3]float64{0.80, 0.65, 0.97}}, // magenta / violet
+	{"6", [3]float64{0.58, 0.89, 0.84}}, // cyan / teal
+}
+
 func dominantAccent(img image.Image) string {
 	vivid, pale := sampleTintedPixels(img)
 	if len(vivid) == 0 && len(pale) == 0 {
@@ -211,8 +225,38 @@ func dominantAccent(img image.Image) string {
 	if isErrorRed(chosen) && !isErrorRed(fallback) {
 		chosen = fallback
 	}
-	r, g, bl := hsvToRGB(chosen.h, min(max(chosen.s, 0.48), 0.72), 0.90)
-	return fmt.Sprintf("#%02x%02x%02x", int(math.Round(r*255)), int(math.Round(g*255)), int(math.Round(bl*255)))
+	r, g, bl := hsvToRGB(chosen.h, min(max(chosen.s, 0.55), 0.85), 0.85)
+	return nearestANSIThemeColor([3]float64{r, g, bl})
+}
+
+func nearestANSIThemeColor(rgb [3]float64) string {
+	h := okLabHue(rgb)
+	best, bestGap := "4", 361.0
+	for _, a := range ansiThemeHues {
+		d := math.Abs(okLabHue(a.rgb) - h)
+		if d = min(d, 360-d); d < bestGap {
+			best, bestGap = a.code, d
+		}
+	}
+	return best
+}
+
+func okLabHue(rgb [3]float64) float64 {
+	var lin [3]float64
+	for i, c := range rgb {
+		if c <= 0.04045 {
+			lin[i] = c / 12.92
+		} else {
+			lin[i] = math.Pow((c+0.055)/1.055, 2.4)
+		}
+	}
+	r, g, b := lin[0], lin[1], lin[2]
+	l := math.Cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b)
+	m := math.Cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b)
+	s := math.Cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b)
+	A := 1.9779984951*l - 2.4285922050*m + 0.4505937099*s
+	B := 0.0259040371*l + 0.7827717662*m - 0.8086757660*s
+	return math.Mod(math.Atan2(B, A)*180/math.Pi+360, 360)
 }
 
 func sampleTintedPixels(img image.Image) (vivid, pale []hsvColor) {
