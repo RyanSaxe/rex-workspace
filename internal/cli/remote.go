@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -19,6 +20,13 @@ import (
 	"github.com/RyanSaxe/rex-workspace/rex"
 	"github.com/RyanSaxe/rex-workspace/worktree"
 )
+
+func normalizeHost(host string) string {
+	if strings.EqualFold(strings.TrimSpace(host), "local") {
+		return ""
+	}
+	return strings.TrimSpace(host)
+}
 
 // AgentInfo is one running coding agent returned by `rws agents --json`.
 type AgentInfo struct {
@@ -49,7 +57,7 @@ func (e Env) newRemoteWorktree(opts remoteNewOpts) error {
 	if err != nil {
 		return err
 	}
-	spec, err := e.resolveAgentSpec(c, opts.start.agent)
+	spec, err := e.validateStartOpts(c, opts.start)
 	if err != nil {
 		return err
 	}
@@ -63,10 +71,19 @@ func (e Env) newRemoteWorktree(opts remoteNewOpts) error {
 		return fmt.Errorf("querying $HOME on host %s: %w", opts.host, err)
 	}
 	slug := worktree.RepoSlug(worktree.OriginURL(main), filepath.Base(main))
-	repoName := filepath.Base(slug)
 	cacheDir := filepath.Join(remoteHome, ".local", "share", "rws", "repos", slug)
-	wtDir := filepath.Join(remoteHome, "worktrees", repoName, opts.name)
+	wtDir := filepath.Join(remoteHome, "worktrees", filepath.Base(slug), opts.name)
 
+	if err := provisionRemoteWorktree(remote, opts, main, cacheDir, wtDir); err != nil {
+		return err
+	}
+	return e.openRemotePlace(remotePlaceOpts{
+		remote: remote, remoteHome: remoteHome, cacheDir: cacheDir, wtDir: wtDir,
+		cfg: c, spec: spec, start: opts.start,
+	})
+}
+
+func provisionRemoteWorktree(remote rex.Rex, opts remoteNewOpts, main, cacheDir, wtDir string) error {
 	if err := ensureRemoteRepo(remote, main, cacheDir); err != nil {
 		return err
 	}
@@ -78,10 +95,7 @@ func (e Env) newRemoteWorktree(opts remoteNewOpts) error {
 		_, _ = remote.Exec("", []string{"git", "-C", cacheDir, "branch", "-D", opts.name})
 		return err
 	}
-	return e.openRemotePlace(remotePlaceOpts{
-		remote: remote, remoteHome: remoteHome, cacheDir: cacheDir, wtDir: wtDir,
-		cfg: c, spec: spec, start: opts.start,
-	})
+	return nil
 }
 
 func ensureRemoteRepo(remote rex.Rex, localMain, cacheDir string) error {
@@ -111,11 +125,15 @@ func seedRemoteViaBundle(remote rex.Rex, localMain, cacheDir string) error {
 	if err := worktree.CreateBundle(localMain, "HEAD", bundlePath); err != nil {
 		return fmt.Errorf("creating git bundle: %w", err)
 	}
-	remoteTmp := "/tmp/rws-bundle-" + filepath.Base(cacheDir)
+	remoteTmp, err := remote.Exec("", []string{"mktemp", "-d"})
+	if err != nil {
+		return fmt.Errorf("creating remote temp dir on %s: %w", remote.Host, err)
+	}
+	defer func() { _, _ = remote.Exec("", []string{"rm", "-rf", remoteTmp}) }()
 	if err := remote.CopyFiles(tmpDir, remoteTmp, []string{bundleName}); err != nil {
 		return fmt.Errorf("transferring git bundle to %s: %w", remote.Host, err)
 	}
-	script := `mkdir -p "$(dirname "$1")" && git clone "$2/repo.bundle" "$1" && rm -rf "$2"`
+	script := `mkdir -p "$(dirname "$1")" && git clone "$2/repo.bundle" "$1"`
 	_, err = remote.Exec("", []string{"/bin/sh", "-c", script, "sh", cacheDir, remoteTmp})
 	return err
 }
@@ -163,11 +181,13 @@ func (e Env) openRemotePlace(o remotePlaceOpts) error {
 		return err
 	}
 	vars := map[string][]string{
-		"{agent}":  agents.CommandForSpec(o.spec, o.start.flags),
-		"{prompt}": agents.PromptArgsForSpec(o.spec, o.start.prompt),
 		"{editor}": {e.editor(o.cfg)},
 		"{dir}":    {o.wtDir},
 		"{name}":   {filepath.Base(o.wtDir)},
+	}
+	if needsAgent(o.start) {
+		vars["{agent}"] = agents.CommandForSpec(o.spec, o.start.flags)
+		vars["{prompt}"] = agents.PromptArgsForSpec(o.spec, o.start.prompt)
 	}
 	panes, err := layout.Load(e.LayoutsDir, cmp.Or(o.start.layout, "agent"), builtinLayouts, vars)
 	if err != nil {
@@ -257,7 +277,68 @@ done`
 	return err
 }
 
+const remoteListWorktreesScript = `root="$HOME/worktrees"
+[ -d "$root" ] || exit 0
+for dir in "$root"/*/*; do
+  [ -e "$dir/.git" ] || continue
+  proj=$(basename "$(dirname "$dir")")
+  name=$(basename "$dir")
+  branch=$(git -C "$dir" branch --show-current 2>/dev/null || true)
+  dirty=0
+  [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ] && dirty=1
+  meta=$(git -C "$dir" log -1 --format='%ct	%s' 2>/dev/null || printf '0\t')
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$proj" "$name" "$dir" "$branch" "$dirty" "$meta"
+done`
+
+func listRemoteWorktrees(host string, snap rex.Snapshot) ([]worktreeEntry, error) {
+	out, err := (rex.Rex{Host: host}).Exec("", []string{"/bin/sh", "-c", remoteListWorktreesScript})
+	if err != nil {
+		return nil, err
+	}
+	statuses := snap.Statuses()
+	var entries []worktreeEntry
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if entry, ok := parseRemoteWorktreeLine(host, line, statuses); ok {
+			entries = append(entries, entry)
+		}
+	}
+	return entries, nil
+}
+
+func parseRemoteWorktreeLine(host, line string, statuses map[string]rex.Status) (worktreeEntry, bool) {
+	parts := strings.SplitN(line, "\t", 7)
+	if len(parts) < 5 {
+		return worktreeEntry{}, false
+	}
+	proj, name, dir, branch, dirtyStr := parts[0], parts[1], parts[2], parts[3], parts[4]
+	var updated time.Time
+	if len(parts) >= 6 {
+		if ts, err := strconv.ParseInt(strings.TrimSpace(parts[5]), 10, 64); err == nil && ts > 0 {
+			updated = time.Unix(ts, 0)
+		}
+	}
+	subject := ""
+	if len(parts) >= 7 {
+		subject = parts[6]
+	}
+	state := ""
+	if st, ok := statuses[proj+"/"+name]; ok {
+		state = st.String()
+	}
+	return worktreeEntry{
+		Host: host,
+		Info: worktree.Info{
+			Project: proj, Name: name, Path: dir, Branch: branch,
+			Dirty: dirtyStr == "1", Updated: updated, Subject: subject, State: state,
+		},
+	}, true
+}
+
 func collectSnapshots(host string, all bool) ([]rex.Snapshot, error) {
+	host = normalizeHost(host)
 	if host != "" {
 		s, err := (rex.Rex{Host: host}).Snapshot()
 		if err != nil {
@@ -287,7 +368,7 @@ func (e Env) printAgents(host string, all, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	var list []AgentInfo
+	list := []AgentInfo{}
 	for _, s := range snaps {
 		h := cmp.Or(s.Host, "local")
 		for _, p := range s.Agents() {
@@ -311,46 +392,64 @@ func (e Env) printAgents(host string, all, asJSON bool) error {
 }
 
 func (e Env) sendToAgent(target, text string, waitIdle bool, timeout time.Duration) error {
-	host, query := parseTarget(target)
-	snaps, err := collectSnapshots(host, host == "")
+	host, hasHost, query := parseTarget(target)
+	snaps, err := collectSnapshots(host, !hasHost)
 	if err != nil {
 		return err
 	}
-	pane, err := findTargetPane(snaps, query)
+	pane, err := findTargetPane(snaps, target, query)
 	if err != nil {
 		return err
 	}
 	return (rex.Rex{Host: pane.Host}).Send(pane, text, waitIdle, timeout)
 }
 
-func parseTarget(target string) (host, query string) {
-	if strings.HasPrefix(target, "block:") {
-		return "", target
+func parseTarget(target string) (host string, hasHost bool, query string) {
+	if strings.HasPrefix(target, "block:") || strings.HasPrefix(target, "session:") {
+		return "", false, target
 	}
 	if h, rest, ok := strings.Cut(target, ":"); ok && h != "" && rest != "" {
-		return h, rest
+		return normalizeHost(h), true, rest
 	}
-	return "", target
+	return "", false, target
 }
 
-func findTargetPane(snaps []rex.Snapshot, query string) (rex.Pane, error) {
+func paneMatchesQuery(p rex.Pane, query string) (exact, labelMatch bool) {
+	if p.ID == query {
+		return true, false
+	}
+	if sess, blk, ok := strings.Cut(query, "/"); ok && strings.HasPrefix(blk, "block:") {
+		return p.Session == sess && p.ID == blk, false
+	}
+	if p.Status != rex.Open && (p.Label == query || p.TabName == query) {
+		return false, true
+	}
+	return false, false
+}
+
+func findTargetPane(snaps []rex.Snapshot, target, query string) (rex.Pane, error) {
 	var matches []rex.Pane
 	for _, s := range snaps {
 		for _, p := range s.Panes {
-			if p.ID == query {
+			exact, labelMatch := paneMatchesQuery(p, query)
+			if exact {
 				return p, nil
 			}
-			if p.Status != rex.Open && (p.Label == query || p.TabName == query) {
+			if labelMatch {
 				matches = append(matches, p)
 			}
 		}
 	}
 	switch len(matches) {
 	case 0:
-		return rex.Pane{}, fmt.Errorf("no active agent matching %q", query)
+		return rex.Pane{}, fmt.Errorf("no active agent matching %q", target)
 	case 1:
 		return matches[0], nil
 	default:
-		return rex.Pane{}, fmt.Errorf("multiple agents match %q; qualify as HOST:LABEL or pass exact block_id", query)
+		choices := make([]string, len(matches))
+		for i, m := range matches {
+			choices[i] = fmt.Sprintf("%s:%s (%s)", cmp.Or(m.Host, "local"), cmp.Or(m.TabName, m.Label), m.ID)
+		}
+		return rex.Pane{}, fmt.Errorf("multiple agents match %q; pass exact block_id (%s)", target, strings.Join(choices, ", "))
 	}
 }

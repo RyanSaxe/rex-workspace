@@ -164,11 +164,15 @@ func runNew(env Env, rest []string, backend func(string) rex.Backend) error {
 		return err
 	}
 	s := startOpts{layout: p.vals["layout"], agent: p.vals["agent"], prompt: p.vals["prompt"], flags: p.extra, openAs: openAs}
-	if host := p.vals["host"]; host != "" {
+	host := normalizeHost(p.vals["host"])
+	if host != "" {
 		return env.newRemoteWorktree(remoteNewOpts{
 			host: host, from: ".", name: p.pos[0], base: p.vals["base"],
 			syncMode: cmp.Or(p.vals["sync"], "ignored"), start: s,
 		})
+	}
+	if p.vals["sync"] != "" {
+		return errors.New("--sync requires --host")
 	}
 	return env.newWorktree(backend(""), ".", p.pos[0], p.vals["base"], s)
 }
@@ -194,6 +198,9 @@ func runList(env Env, rest []string, backend func(string) rex.Backend) error {
 	if err != nil {
 		return err
 	}
+	if p.vals["host"] != "" && p.bools["all"] {
+		return errors.New("pass either --host or --all, not both")
+	}
 	return env.printWorktrees(backend(""), p.vals["host"], p.bools["all"], p.bools["json"])
 }
 
@@ -205,7 +212,7 @@ func runRemove(env Env, rest []string, backend func(string) rex.Backend) error {
 		}
 		return err
 	}
-	if host := p.vals["host"]; host != "" {
+	if host := normalizeHost(p.vals["host"]); host != "" {
 		return env.removeRemoteWorktree(host, p.pos[0], p.bools["force"])
 	}
 	return env.removeWorktree(backend(""), p.pos[0], p.bools["force"])
@@ -223,6 +230,9 @@ func runAgentsCmd(env Env, rest []string) error {
 	p, err := parseFlags(rest, []string{"host"}, []string{"all", "json"})
 	if err != nil {
 		return err
+	}
+	if p.vals["host"] != "" && p.bools["all"] {
+		return errors.New("pass either --host or --all, not both")
 	}
 	return env.printAgents(p.vals["host"], p.bools["all"], p.bools["json"])
 }

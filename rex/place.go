@@ -228,10 +228,6 @@ func ParseStatus(s string) (Status, bool) {
 	return Open, false
 }
 
-func run(name string, args ...string) (string, error) {
-	return output(exec.Command(name, args...)) //nolint:gosec // callers pass fixed mux binary name ("rex")
-}
-
 // output runs cmd and returns its trimmed output. A failure reads as what
 // the program printed to stderr.
 func output(cmd *exec.Cmd) (string, error) {

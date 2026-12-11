@@ -168,3 +168,44 @@ prompt_flag = "-p"
 		t.Errorf("worktree created at %s, want under %s", rec.made[0].dir, customRoot)
 	}
 }
+
+func TestInitRespectsXDGConfigDirAndFlagValidation(t *testing.T) {
+	home := t.TempDir()
+	xdg := filepath.Join(t.TempDir(), "xdg-cfg")
+	env := cli.Env{Home: home, ConfigDir: filepath.Join(xdg, "rws"), LayoutsDir: filepath.Join(xdg, "rws", "layouts"), Worktrees: filepath.Join(home, "worktrees")}
+	if err := cli.Run(env, []string{"init"}, func(string) rex.Backend { return &recorder{} }); err != nil {
+		t.Fatalf("rws init failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(xdg, "rex", "rws.lua")); err != nil {
+		t.Errorf("rws.lua not written under XDG config dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config", "rex", "rws.lua")); err == nil {
+		t.Errorf("rws.lua leaked into ~/.config/rex despite custom XDG config dir")
+	}
+	for _, args := range [][]string{
+		{"ls", "--host", "gpu", "--all"},
+		{"agents", "--host", "gpu", "--all"},
+		{"new", "wt", "--sync", "dirty"},
+	} {
+		if err := cli.Run(env, args, func(string) rex.Backend { return &recorder{} }); err == nil {
+			t.Errorf("rws %v unexpectedly succeeded", args)
+		}
+	}
+}
+
+func TestInvalidConfigFailsInListAndPickJSON(t *testing.T) {
+	home := t.TempDir()
+	cfgDir := filepath.Join(home, ".config", "rws")
+	if err := os.MkdirAll(cfgDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("this is [broken toml\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := cli.Env{Home: home, ConfigDir: cfgDir, LayoutsDir: filepath.Join(cfgDir, "layouts"), Worktrees: filepath.Join(home, "worktrees")}
+	for _, args := range [][]string{{"ls"}, {"pick", "go", "--json"}, {"pick", "worktrees", "--json"}} {
+		if err := cli.Run(env, args, func(string) rex.Backend { return &recorder{} }); err == nil {
+			t.Errorf("rws %v silently ignored invalid config.toml", args)
+		}
+	}
+}

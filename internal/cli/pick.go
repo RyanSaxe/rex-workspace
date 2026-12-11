@@ -16,6 +16,7 @@ import (
 
 	"github.com/RyanSaxe/rex-workspace/popup"
 	"github.com/RyanSaxe/rex-workspace/rex"
+	"github.com/RyanSaxe/rex-workspace/worktree"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
@@ -122,8 +123,10 @@ func (e Env) printPickJSON(b rex.Backend, name string) error {
 	var items []pickItem
 	var err error
 	switch name {
-	case "go", "worktrees":
-		items = e.worktreePickItems(b)
+	case "go":
+		items, err = e.goPickItems(b)
+	case "worktrees":
+		items, err = e.worktreePickItems(b.Snapshot)
 	case "agents":
 		items, err = e.agentPickItems(b)
 	default:
@@ -140,8 +143,46 @@ func (e Env) printPickJSON(b rex.Backend, name string) error {
 	return nil
 }
 
-func (e Env) worktreePickItems(b rex.Backend) []pickItem {
-	wts := e.listWorktrees(b.Snapshot)
+func (e Env) goPickItems(b rex.Backend) ([]pickItem, error) {
+	cfg, err := e.loadConfig()
+	if err != nil {
+		return nil, err
+	}
+	snap, _ := b.Snapshot()
+	statuses := snap.Statuses()
+	items, err := e.worktreePickItems(func() (rex.Snapshot, error) { return snap, nil })
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(items))
+	for _, it := range items {
+		seen[it.ID] = true
+	}
+	for _, dir := range e.collectFolders(cfg) {
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		detail := ""
+		if st, ok := statuses[worktree.LabelFor(dir, e.Home)]; ok {
+			detail = st.String()
+		}
+		items = append(items, pickItem{
+			ID:       dir,
+			Title:    filepath.Base(dir),
+			Subtitle: tilde(e.Home, dir),
+			Icon:     "folder",
+			Detail:   detail,
+		})
+	}
+	return items, nil
+}
+
+func (e Env) worktreePickItems(snapshot func() (rex.Snapshot, error)) ([]pickItem, error) {
+	wts, err := e.listWorktrees(snapshot)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]pickItem, 0, len(wts))
 	for _, w := range wts {
 		items = append(items, pickItem{
@@ -152,7 +193,7 @@ func (e Env) worktreePickItems(b rex.Backend) []pickItem {
 			Detail:   w.State,
 		})
 	}
-	return items
+	return items, nil
 }
 
 func (e Env) agentPickItems(b rex.Backend) ([]pickItem, error) {

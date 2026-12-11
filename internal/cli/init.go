@@ -22,7 +22,7 @@ open_as = "tab"
 `
 
 func (e Env) runInit(installSkill bool) error {
-	rexDir := filepath.Join(e.Home, ".config", "rex")
+	rexDir := filepath.Join(filepath.Dir(e.ConfigDir), "rex")
 	if err := os.MkdirAll(rexDir, 0o750); err != nil {
 		return err
 	}
@@ -54,8 +54,8 @@ func (e Env) runInit(installSkill bool) error {
 		fmt.Printf("wrote %s\n", tilde(e.Home, skillPath))
 	}
 
-	fmt.Print(`
-Add to ~/.config/rex/init.lua (pick any keybinds you like):
+	fmt.Printf(`
+Add to %s (pick any keybinds you like):
 
   require("rws").setup({
     keybinds = {
@@ -66,6 +66,6 @@ Add to ~/.config/rex/init.lua (pick any keybinds you like):
       keys = "alt+/",
     },
   })
-`)
+`, tilde(e.Home, filepath.Join(rexDir, "init.lua")))
 	return nil
 }

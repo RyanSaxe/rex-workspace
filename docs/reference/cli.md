@@ -30,7 +30,8 @@ Inside `rws pick go` (and `worktrees`, `sessions`, `agents`):
 - `Ctrl-X`: remove the selected worktree (`Worktrees`) or close the selected
   session (`Sessions`)
 - `Ctrl-U` / `Ctrl-D`: scroll the preview pane
-- `Esc`: pop the top popup or close
+- `Ctrl-R`: refresh the current tab
+- `Esc`: clear filter, pop the top popup, or close
 
 Inside `rws pick files`:
 
@@ -45,10 +46,9 @@ local rws = require("rws")
 
 rws.setup({
   -- Path to the rws binary (default: "rws").
-  bin = "rws",
-  -- Optional floating popup dimensions.
-  width = 0.85,
-  height = 0.85,
+  binary = "rws",
+  -- Optional floating popup bounds: { x, y, width, height } as fractions of the window.
+  bounds = { 0.08, 0.08, 0.84, 0.84 },
   -- Optional keybindings; omitted keys are not bound.
   keybinds = {
     go = "alt+o",
@@ -63,7 +63,7 @@ rws.setup({
 
 `rws.setup` registers these named Rex commands whether or not `keybinds` is set:
 
-- `rws_pick` (takes `args.kind`: `"go"`, `"worktrees"`, `"sessions"`, `"agents"`,
+- `rws_pick` (takes `args.name`: `"go"`, `"worktrees"`, `"sessions"`, `"agents"`,
   `"files"`, or `"keys"`)
 - `rws_go` (native Rex palette backed by `rws pick go --json`)
 - `rws_agents` (native Rex palette backed by `rws pick agents --json`)

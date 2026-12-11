@@ -89,7 +89,7 @@ size = 40
 run = "npm run dev"
 
 [[pane]]
-split = "bottom"
+split = "below"
 size = 30
 ```
 

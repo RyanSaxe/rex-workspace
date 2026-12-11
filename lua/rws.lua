@@ -49,11 +49,11 @@ local function open_float(label, command, cwd, bounds)
 end
 
 local function pick_json(binary, name)
-  local res, err = rex.exec.run({ command = { binary, "pick", name, "--json" } })
-  if err ~= nil then
+  local res, err = rex.exec({ binary, "pick", name, "--json" })
+  if res == nil then
     error(err, 0)
   end
-  if res.exit_code ~= 0 then
+  if not res.ok then
     error(res.stderr ~= "" and res.stderr or (binary .. " pick " .. name .. " failed"), 0)
   end
   return rex.json.decode(res.stdout) or {}
@@ -96,11 +96,11 @@ local function register_palette_actions(binary)
         table.insert(command, "--client")
         table.insert(command, ctx.client_id)
       end
-      local res, err = rex.exec.run({ command = command })
-      if err ~= nil then
+      local res, err = rex.exec(command)
+      if res == nil then
         error(err, 0)
       end
-      if res.exit_code ~= 0 then
+      if not res.ok then
         error(res.stderr ~= "" and res.stderr or (binary .. " open failed"), 0)
       end
     end,

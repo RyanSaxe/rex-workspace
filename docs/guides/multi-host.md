@@ -67,7 +67,8 @@ Target formats accepted by `rws send`:
 - `label` or `block_id` when unambiguous across discovered agents
 
 Add `--wait-idle` (with optional `--timeout 10m`, default `5m`) to wait for the
-target block's `program_status` to become idle/done/blocked before sending:
+target block's `program_status` to become `idle`, `done`, `blocked`, or `error`
+before sending:
 
 ```sh
 rws send gpu:myrepo/train-v2 "Now open a draft PR" --wait-idle --timeout 10m

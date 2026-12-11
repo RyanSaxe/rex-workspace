@@ -84,11 +84,46 @@ func Line(words []string) string {
 	return strings.Join(quoted, " ")
 }
 
-// Quote makes a word safe to type into the shell, leaving plain words bare
-// so the typed command reads the way a person would type it.
+// Quote makes a word safe to type into an interactive shell PTY, leaving plain
+// words bare so the typed command reads the way a person would type it. Words
+// containing ASCII control characters use ANSI-C $'...' escaping so raw control
+// bytes (such as ETX / CR / ESC) never reach the terminal PTY.
 func Quote(s string) string {
 	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:@%+,") == "" {
 		return s
 	}
+	if hasControlChar(s) {
+		return ansiCQuote(s)
+	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func hasControlChar(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func ansiCQuote(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	b.WriteString("$'")
+	for i := range len(s) {
+		c := s[i]
+		switch {
+		case c == '\\':
+			b.WriteString(`\\`)
+		case c == '\'':
+			b.WriteString(`\'`)
+		case c < 0x20 || c == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteByte('\'')
+	return b.String()
 }

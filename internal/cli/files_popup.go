@@ -48,8 +48,7 @@ func (e Env) filesPopup(b rex.Backend, cfg Config, dir string) popup.Popup {
 		Actions: []popup.Action{
 			{Key: "enter", Help: "edit", Run: func(r popup.Row) tea.Cmd {
 				path := r.Data.(string)
-				ed := e.editor(cfg)
-				return popup.Do(func() error { return e.runInTab(b, dir, []string{ed, path}) }, popup.Quit)
+				return popup.Do(func() error { return e.openFile(b, cfg, dir, path) }, popup.Quit)
 			}},
 		},
 	}

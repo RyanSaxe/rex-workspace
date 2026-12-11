@@ -27,6 +27,18 @@ type startOpts struct {
 	show                            bool
 }
 
+func needsAgent(s startOpts) bool {
+	return cmp.Or(s.layout, "agent") == "agent" || s.agent != "" || s.prompt != ""
+}
+
+func trustWorktreeDir(home, dir string) error {
+	realDir := dir
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		realDir = resolved
+	}
+	return agents.TrustFolder(home, realDir)
+}
+
 func (e Env) resolveAgentSpec(c Config, override string) (agents.Spec, error) {
 	name := cmp.Or(override, c.Agent)
 	if name == "" {
@@ -52,7 +64,14 @@ func (e Env) openPlace(b rex.Backend, dir string, s startOpts, needsPlace bool) 
 		fmt.Println(dir)
 		return nil
 	}
-	return b.Show(place)
+	if err := b.Show(place); err != nil {
+		if !needsPlace && rex.IsNoClientError(err) {
+			fmt.Println(dir)
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func (e Env) findOrCreatePlace(b rex.Backend, snap rex.Snapshot, dir string, s startOpts, needsPlace bool) (rex.Place, bool, error) {
@@ -88,7 +107,7 @@ func (e Env) createPlace(b rex.Backend, snap rex.Snapshot, dir string, s startOp
 		"{dir}":    {dir},
 		"{name}":   {filepath.Base(dir)},
 	}
-	if layoutName == "agent" || s.agent != "" || s.prompt != "" {
+	if needsAgent(s) {
 		spec, specErr := e.resolveAgentSpec(c, s.agent)
 		if specErr != nil {
 			return rex.Place{}, specErr
@@ -104,7 +123,10 @@ func (e Env) createPlace(b rex.Backend, snap rex.Snapshot, dir string, s startOp
 }
 
 func (e Env) makePlace(b rex.Backend, snap rex.Snapshot, dir, openAs string, panes []layout.Pane) (rex.Place, error) {
-	c, _ := e.loadConfig()
+	c, err := e.loadConfig()
+	if err != nil {
+		return rex.Place{}, err
+	}
 	label := worktree.LabelFor(dir, e.Home)
 	if openAs == "tab" && worktree.IsWorktree(e.worktreeRoot(c), dir) {
 		return e.makeWorktreeTab(b, snap, dir, label, panes)
@@ -153,7 +175,61 @@ func (e Env) runInTab(b rex.Backend, dir string, command []string) error {
 	if err != nil || !e.Interactive {
 		return err
 	}
-	return b.Show(place)
+	if showErr := b.Show(place); showErr != nil && !rex.IsNoClientError(showErr) {
+		return showErr
+	}
+	return nil
+}
+
+func (e Env) openFile(b rex.Backend, cfg Config, dir, path string) error {
+	if !b.Inside() {
+		return errors.New("no Rex terminal detected: run inside Rex")
+	}
+	vars := map[string][]string{
+		"{editor}": {e.editor(cfg)},
+		"{file}":   {path},
+		"{dir}":    {dir},
+		"{name}":   {filepath.Base(dir)},
+	}
+	panes, err := layout.Load(e.LayoutsDir, "file", builtinLayouts, vars)
+	if err != nil {
+		return err
+	}
+	snap, err := b.Snapshot()
+	if err != nil {
+		return err
+	}
+	place, found := snap.Find(worktree.LabelFor(dir, e.Home))
+	if found {
+		tabName := ""
+		if place.Named {
+			tabName = place.Label
+		}
+		place, err = b.CreateTab(place.Session, tabName, dir, panes)
+	} else {
+		place, err = e.makePlace(b, snap, dir, cfg.OpenAs, panes)
+	}
+	if err != nil || !e.Interactive {
+		return err
+	}
+	if showErr := b.Show(place); showErr != nil && !rex.IsNoClientError(showErr) {
+		return showErr
+	}
+	return nil
+}
+
+func (e Env) validateStartOpts(c Config, s startOpts) (agents.Spec, error) {
+	var spec agents.Spec
+	if needsAgent(s) {
+		var err error
+		if spec, err = e.resolveAgentSpec(c, s.agent); err != nil {
+			return agents.Spec{}, err
+		}
+	}
+	if _, err := layout.Load(e.LayoutsDir, cmp.Or(s.layout, "agent"), builtinLayouts, nil); err != nil {
+		return agents.Spec{}, err
+	}
+	return spec, nil
 }
 
 func (e Env) newWorktree(b rex.Backend, from, name, base string, s startOpts) error {
@@ -164,10 +240,7 @@ func (e Env) newWorktree(b rex.Backend, from, name, base string, s startOpts) er
 	if err != nil {
 		return err
 	}
-	if _, err := e.resolveAgentSpec(c, s.agent); err != nil {
-		return err
-	}
-	if _, err := layout.Load(e.LayoutsDir, cmp.Or(s.layout, "agent"), builtinLayouts, nil); err != nil {
+	if _, err := e.validateStartOpts(c, s); err != nil {
 		return err
 	}
 	main, err := worktree.MainCheckout(from)
@@ -181,6 +254,13 @@ func (e Env) newWorktree(b rex.Backend, from, name, base string, s startOpts) er
 	} else if found {
 		return fmt.Errorf("a Rex session or tab named %s is already open", label)
 	}
+	if err := e.createAndPrepareWorktree(from, main, dir, name, base); err != nil {
+		return err
+	}
+	return e.openPlace(b, dir, s, false)
+}
+
+func (e Env) createAndPrepareWorktree(from, main, dir, name, base string) error {
 	if _, err := worktree.Git(from, "worktree", "add", "-b", name, dir, cmp.Or(base, "HEAD")); err != nil {
 		return err
 	}
@@ -189,7 +269,7 @@ func (e Env) newWorktree(b rex.Backend, from, name, base string, s startOpts) er
 		_, _ = worktree.Git(main, "branch", "-D", name)
 		return err
 	}
-	return e.openPlace(b, dir, s, false)
+	return trustWorktreeDir(e.Home, dir)
 }
 
 func (e Env) pullRequest(b rex.Backend, from, number string, s startOpts) error {
@@ -220,6 +300,9 @@ func (e Env) pullRequest(b rex.Backend, from, number string, s startOpts) error 
 	}
 	if err := worktree.CopyIgnored(main, dir); err != nil {
 		_, _ = worktree.Git(main, "worktree", "remove", "--force", dir)
+		return err
+	}
+	if err := trustWorktreeDir(e.Home, dir); err != nil {
 		return err
 	}
 	return e.openPlace(b, dir, s, false)
@@ -258,8 +341,11 @@ func (e Env) removeWorktree(b rex.Backend, name string, force bool) error {
 	return branchErr
 }
 
-func (e Env) listWorktrees(snapshot func() (rex.Snapshot, error)) []worktree.Info {
-	c, _ := e.loadConfig()
+func (e Env) listWorktrees(snapshot func() (rex.Snapshot, error)) ([]worktree.Info, error) {
+	c, err := e.loadConfig()
+	if err != nil {
+		return nil, err
+	}
 	current := currentProject()
 	wts := worktree.Dirs(e.worktreeRoot(c), current)
 	var states map[string]rex.Status
@@ -284,7 +370,7 @@ func (e Env) listWorktrees(snapshot func() (rex.Snapshot, error)) []worktree.Inf
 		}
 	}
 	worktree.Sort(wts, current)
-	return wts
+	return wts, nil
 }
 
 func fillGitStatus(w *worktree.Info) {
@@ -305,14 +391,23 @@ type worktreeEntry struct {
 }
 
 func (e Env) printWorktrees(b rex.Backend, host string, all, asJSON bool) error {
-	var entries []worktreeEntry
+	host = normalizeHost(host)
+	entries := []worktreeEntry{}
 	if host == "" {
-		for _, w := range e.listWorktrees(b.Snapshot) {
+		wts, err := e.listWorktrees(b.Snapshot)
+		if err != nil {
+			return err
+		}
+		for _, w := range wts {
 			entries = append(entries, worktreeEntry{Host: "local", Info: w})
 		}
 	}
 	if host != "" || all {
-		entries = append(entries, e.remoteWorktreeEntries(host)...)
+		remote, err := e.remoteWorktreeEntries(host)
+		if err != nil {
+			return err
+		}
+		entries = append(entries, remote...)
 	}
 	if asJSON {
 		out, err := json.MarshalIndent(entries, "", "  ")
@@ -322,33 +417,29 @@ func (e Env) printWorktrees(b rex.Backend, host string, all, asJSON bool) error 
 	return writeWorktreeTable(entries, host != "" || all)
 }
 
-func (e Env) remoteWorktreeEntries(host string) []worktreeEntry {
+func (e Env) remoteWorktreeEntries(host string) ([]worktreeEntry, error) {
 	snaps, err := collectSnapshots(host, host == "")
 	if err != nil {
-		return nil
+		if host != "" {
+			return nil, err
+		}
+		return nil, nil
 	}
 	var entries []worktreeEntry
 	for _, s := range snaps {
 		if s.Host == "" {
 			continue
 		}
-		statuses := s.Statuses()
-		for _, pl := range s.Places() {
-			if !strings.Contains(pl.Label, "/") {
-				continue
+		hostEntries, hostErr := listRemoteWorktrees(s.Host, s)
+		if hostErr != nil {
+			if host != "" {
+				return nil, hostErr
 			}
-			proj, name, _ := strings.Cut(pl.Label, "/")
-			folder := ""
-			if landing, ok := s.Landing(pl); ok {
-				folder = landing.Folder
-			}
-			entries = append(entries, worktreeEntry{
-				Host: s.Host,
-				Info: worktree.Info{Project: proj, Name: name, Path: folder, State: statuses[pl.Label].String()},
-			})
+			continue
 		}
+		entries = append(entries, hostEntries...)
 	}
-	return entries
+	return entries, nil
 }
 
 func writeWorktreeTable(entries []worktreeEntry, showHost bool) error {

@@ -1,3 +1,4 @@
+// Rex server client: session/tab creation, layout splits, snapshots, focus, and event streams.
 package rex
 
 import (
@@ -42,9 +43,34 @@ func (r Rex) serverArgs(args ...string) []string {
 	return append(prefix, args...)
 }
 
+// cleanRexEnv returns os.Environ without local pane-targeting variables so
+// server-wide or remote Rex invocations never inherit a stale or wrong-server
+// REX_BLOCK / REX_SESSION / REX_WINDOW.
+func cleanRexEnv() []string {
+	env := os.Environ()
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "REX_SESSION=") || strings.HasPrefix(kv, "REX_BLOCK=") || strings.HasPrefix(kv, "REX_WINDOW=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// IsNoClientError reports whether err failed solely because no Rex GUI app
+// client is attached to focus a place.
+func IsNoClientError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no app client is connected")
+}
+
 // rex never starts a server: it only works with the one Rex already runs.
 func (r Rex) rex(args ...string) (string, error) {
-	return run("rex", r.serverArgs(args...)...)
+	cmd := exec.Command("rex", r.serverArgs(args...)...) //nolint:gosec // invokes local rex binary targeting configured server
+	if r.Host != "" {
+		cmd.Env = cleanRexEnv()
+	}
+	return output(cmd)
 }
 
 func (r Rex) rexJSON(v any, args ...string) error {
@@ -235,6 +261,7 @@ func (r Rex) Snapshot() (Snapshot, error) {
 		}]
 	}
 	cmd := exec.Command("rex", r.serverArgs("do", "-")...) //nolint:gosec // invokes local rex binary targeting configured server
+	cmd.Env = cleanRexEnv()
 	cmd.Stdin = strings.NewReader(snapshotScript)
 	out, err := output(cmd)
 	if err == nil {
@@ -315,7 +342,7 @@ func (r Rex) Capture(p Pane) (string, error) {
 	return r.rex("capture", "-s", p.Session, "-b", p.ID, "--format", "vt", "--trim")
 }
 
-func (r Rex) Inside() bool { return r.block != "" || r.Host != "" }
+func (r Rex) Inside() bool { return r.block != "" || r.session != "" || r.Host != "" }
 
 func (r Rex) Current() (string, error) {
 	if r.session != "" {

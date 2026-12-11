@@ -56,7 +56,7 @@ func (e Env) loadGoTab(b rex.Backend, cfg Config, tab int) ([]popup.Row, error) 
 	case goTabFolders:
 		return e.loadFolderRows(b, cfg)
 	case goTabWorktrees:
-		return e.loadWorktreeRows(b), nil
+		return e.loadWorktreeRows(b)
 	case goTabSessions:
 		return e.loadSessionRows(b)
 	case goTabAgents:
@@ -114,8 +114,11 @@ func (e Env) collectFolders(cfg Config) []string {
 	return out
 }
 
-func (e Env) loadWorktreeRows(b rex.Backend) []popup.Row {
-	wts := e.listWorktrees(b.Snapshot)
+func (e Env) loadWorktreeRows(b rex.Backend) ([]popup.Row, error) {
+	wts, err := e.listWorktrees(b.Snapshot)
+	if err != nil {
+		return nil, err
+	}
 	rows := make([]popup.Row, len(wts))
 	for i := range wts {
 		w := wts[i]
@@ -138,7 +141,7 @@ func (e Env) loadWorktreeRows(b rex.Backend) []popup.Row {
 		}
 		rows[i] = r
 	}
-	return rows
+	return rows, nil
 }
 
 func (e Env) loadSessionRows(b rex.Backend) ([]popup.Row, error) {
