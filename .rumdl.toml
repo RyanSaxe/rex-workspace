@@ -2,3 +2,7 @@
 line-length = 80
 code-blocks = false
 tables = false
+
+# README and docs use <picture>/<source>/<img> for light/dark SVG diagrams.
+[MD033]
+allowed-elements = ["picture", "source", "img"]

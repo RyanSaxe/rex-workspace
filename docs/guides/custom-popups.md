@@ -1,32 +1,41 @@
 # Building custom popups and tools
 
-Every core package in `rex-workspace` is public so you can compose custom Rex
+All core packages in `rex-workspace` are public so you can build custom Rex
 commands, pickers, and dashboards in Go without reimplementing Rex RPCs, fuzzy
-matching, or Bubble Tea layout math.
+matching, Kitty image placement, or Bubble Tea layout math.
 
 ```sh
 go get github.com/RyanSaxe/rex-workspace@latest
 ```
 
-## Packages
+## Public packages
 
 - `rex`: Rex server backend (`Detect`, `Snapshot`, `SnapshotAll`, `Hosts`,
-  `Whoami`, `Create`, `CreateTab`, `Tab`, `Show`, `Focus`, `Kill`, `Capture`,
-  `Exec`, `CopyFiles`, `Send`, `Keymap`, `Watch`).
+  `Whoami`, `Find`, `Label`, `IsNoClientError`, `Create`, `CreateTab`, `Tab`,
+  `Show`, `Focus`, `Kill`, `Capture`, `Current`, `Exec`, `CopyFiles`, `Send`,
+  `Keymap`, `App`, `Follow`).
 - `popup`: Shared Bubble Tea fuzzy popup frame (`Popup`, `Tab`, `Row`,
-  `Action`, `Art`, `Screen`, `Tail`, `Run`, `Push`, `Ask`, `Do`, `Reload`,
-  `Quit`).
-- `layout`: TOML pane layout loader (`Load`, `Line`) with safe shell quoting.
-- `worktree`: Git worktree lifecycle (`MainCheckout`, `Dirs`, `Resolve`,
-  `CopyIgnored`, `DeleteBranch`, `ListFiles`, `Tree`, `HighlightFile`,
-  `DiscoverRepos`).
-- `agents`: Extensible agent specs (`BuiltinSpecs`, `ResolveSpec`,
-  `CommandForSpec`, `PromptArgsForSpec`, `Settings`, `TrustFolder`).
-- `kitty`: Kitty graphics protocol Unicode placeholder rendering.
-- `markdown`: Terminal Markdown renderer with inline Kitty images and Mermaid
-  support.
+  `Action`, `Art`, `Screen`, `Tail`, `Match`, `Run`, `New`, `WaitForSize`,
+  `Push`, `Ask`, `Do`, `Notice`, `Say`, `Reload`, `Quit`, `Fg`).
+- `layout`: TOML pane layout loader (`Pane`, `Load`, `Line`, `Quote`) with safe
+  shell and ANSI-C control-character quoting.
+- `worktree`: Git worktree lifecycle and pure-Go previews (`MainCheckout`,
+  `Dirs`, `Resolve`, `CheckedOut`, `Branch`, `DefaultBranch`, `LastCommit`,
+  `Activity`, `LabelFor`, `IsWorktree`, `CopyIgnored`, `CopyRelPaths`,
+  `DeleteBranch`, `ListIgnored`, `ListDirty`, `CreateBundle`, `OriginURL`,
+  `RepoSlug`, `ListFiles`, `Tree`, `HighlightFile`, `DiscoverRepos`).
+- `agents`: Extensible coding-agent specs and trust helpers (`Known`, `Spec`,
+  `BuiltinSpecs`, `ResolveSpec`, `AvailableNames`, `CommandForSpec`,
+  `PromptArgsForSpec`, `PromptArgs`, `Settings`, `TrustFolder`).
+- `kitty`: Kitty graphics protocol Unicode placeholder rendering (`ID`,
+  `Terminal`, `Placeholders`).
+- `markdown`: Terminal Markdown renderer (`Options`, `Doc`, `Load`) with inline
+  Kitty images and optional Mermaid diagram rendering.
 
 ## Minimal custom popup example
+
+The example below opens a floating Rex popup that lists running agents, previews
+each pane's terminal output, and focuses the chosen pane on `Enter`:
 
 ```go
 package main
@@ -49,7 +58,7 @@ func main() {
 			if err != nil {
 				return nil, err
 			}
-			var rows []popup.Row
+			rows := make([]popup.Row, 0, len(snap.Agents()))
 			for _, pane := range snap.Agents() {
 				rows = append(rows, popup.Row{
 					ID:     pane.ID,
@@ -81,6 +90,7 @@ func main() {
 
 	var placeholder tea.WindowSizeMsg
 	if _, ok := b.(rex.Rex); ok {
+		// Rex starts floating popups at 80x24 before sending final dimensions.
 		placeholder = tea.WindowSizeMsg{Width: 80, Height: 24}
 	}
 	if err := popup.Run(p, nil, placeholder); err != nil {
@@ -88,3 +98,15 @@ func main() {
 	}
 }
 ```
+
+Pass a non-nil `draw func() popup.Art` to `popup.Run` to render Kitty graphics
+art in the top-right header and sync the popup accent color. Use `popup.Push`
+from an action to stack a drill-down popup over the current one (`Esc` returns
+to the previous popup).
+
+Every `popup.Popup` automatically gets built-in frame keys: `Tab`/`Shift-Tab`
+switch tabs, `Ctrl-R` reloads all tabs and header art, `Ctrl-U`/`Ctrl-D` scroll
+the preview pane, `Esc` clears the filter, pops a stacked popup, or quits, and
+in narrow views (`< 80` columns) `Right`/`Left` switches between the list and
+preview panes. To target a remote Rex server programmatically instead of the
+local one, construct `rex.Rex{Host: "<label>"}` directly.

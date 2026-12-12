@@ -1,5 +1,7 @@
 # Quickstart
 
+Install `rws`, connect it to Rex, and open your first worktree workspace.
+
 ## Prerequisites
 
 - [Rex](https://www.superlogical.com/rex) installed and running
@@ -11,14 +13,14 @@ No other CLI tools (`fd`, `bat`, `tree`, `delta`, or `rsync`) are required.
 
 ## 1. Install `rws`
 
-With Go (1.25+):
+With Go 1.25 or later:
 
 ```sh
 go install github.com/RyanSaxe/rex-workspace/cmd/rws@latest
 ```
 
-Prebuilt archives for macOS and Linux (`amd64` and `arm64`) are published on
-[GitHub Releases](https://github.com/RyanSaxe/rex-workspace/releases).
+Prebuilt archives for macOS and Linux (`amd64` and `arm64`) are also published
+on [GitHub Releases](https://github.com/RyanSaxe/rex-workspace/releases).
 
 ## 2. Initialize config, Lua integration, and agent skill
 
@@ -26,23 +28,23 @@ Prebuilt archives for macOS and Linux (`amd64` and `arm64`) are published on
 rws init --skill
 ```
 
-This writes three files without overwriting an existing `config.toml`:
+This writes:
 
-- `~/.config/rws/config.toml`
-- `~/.config/rex/rws.lua`
-- `~/.agents/skills/rws/SKILL.md`
+- `~/.config/rex/rws.lua` (updated on every run so upgrades stay in sync)
+- `~/.config/rws/config.toml` (created only if it does not already exist)
+- `~/.agents/skills/rws/SKILL.md` (included when `--skill` is passed)
 
-Edit `~/.config/rws/config.toml` and set your default coding agent:
+Edit `~/.config/rws/config.toml` to choose your default coding agent:
 
 ```toml
 agent = "claude" # claude, codex, agy, pi, copilot, or a custom [agents.<name>]
-open_as = "tab"  # tab (inside project session) or session (standalone)
+open_as = "tab"  # "tab" (inside the project's Rex session) or "session"
 ```
 
-## 3. Enable popups in Rex
+## 3. Wire popups in Rex
 
 Add `require("rws").setup(...)` to `~/.config/rex/init.lua`. Keybindings are
-entirely opt-in:
+opt-in; omit any key you do not want bound:
 
 ```lua
 require("rws").setup({
@@ -56,9 +58,13 @@ require("rws").setup({
 })
 ```
 
-Reload Rex with `rex config reload`.
+Reload Rex to pick up the module:
 
-## 4. Create your first worktree
+```sh
+rex config reload
+```
+
+## 4. Create and navigate your first worktree
 
 From inside any git repository:
 
@@ -66,10 +72,35 @@ From inside any git repository:
 rws new fix-login --prompt "Investigate the redirect loop"
 ```
 
-`rws` creates a worktree under `~/worktrees/<repo>/fix-login`, copies
-git-ignored files (like `.env`), trusts the folder for your agent, and opens a
-Rex tab running your agent alongside a shell pane.
+`rws` performs four steps:
 
-Press `Alt-O` (or run `rws pick go`) to jump across folders, worktrees,
-sessions, and live agents, press `Ctrl-F` on any row to drill into its files
-with syntax-highlighted previews, and run `rws rm fix-login` when done.
+1. Creates a git worktree and branch at `~/worktrees/<repo>/fix-login`.
+2. Copies git-ignored files (such as `.env`) from the main checkout.
+3. Marks the worktree folder as trusted in local Claude Code, Codex, and
+   Antigravity configs when those config files exist.
+4. Opens a Rex tab running your agent alongside a 35% right shell pane (in the
+   background when stdout is not a TTY, so coding agents never steal focus).
+
+Now explore with the popup:
+
+- Press `Alt-O` (or run `rws pick go`) to switch between `Folders`, `Worktrees`,
+  `Sessions`, and `Agents` with live terminal and git previews.
+- Press `Ctrl-F` on any folder, worktree, or session row to open the 3-tab
+  `Files` popup with syntax-highlighted previews.
+- Press `Ctrl-G` to open `git diff` in a Rex tab.
+
+When the branch is merged, clean up the worktree, branch, and Rex tab in one
+command:
+
+```sh
+rws rm fix-login
+```
+
+## Next steps
+
+- [Configuration](../guides/configuration.md): customize agents, layouts, scan
+  roots, bookmarks, and header art.
+- [Multi-host workflows](../guides/multi-host.md): run worktrees and agents on
+  remote Rex servers.
+- [CLI and Lua reference](../reference/cli.md): inspect every subcommand, flag,
+  and popup shortcut.

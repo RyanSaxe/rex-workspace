@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 432" width="820" height="432" role="img" aria-label="rex-workspace architecture showing the rws CLI, Rex Lua module, and custom Go tools built on public Go packages that talk directly to local Rex servers, remote Rex hosts, git repositories, and optional GitHub CLI without a local state database.">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#9198a1"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#6e8cf0"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .title { font-size: 15px; font-weight: 600; fill: #e6edf3; }
+      .sub-title { font-size: 14px; font-weight: 600; fill: #e6edf3; }
+      .body { font-size: 13px; fill: #9198a1; }
+      .label { font-size: 13px; font-weight: 600; fill: #9198a1; }
+      .edge { font-size: 13px; fill: #9198a1; }
+      .edge-accent { font-size: 13px; font-weight: 500; fill: #6e8cf0; }
+      .box { fill: #0d1117; stroke: #3d444d; stroke-width: 1.5; }
+      .accent { fill: #152042; stroke: #6e8cf0; stroke-width: 1.5; }
+      .group { fill: #0d1117; stroke: #3d444d; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    </style>
+  </defs>
+
+  <!-- Row 1: Consumers -->
+  <rect class="accent" x="20" y="18" width="376" height="68" rx="8"/>
+  <text class="title" x="208" y="45" text-anchor="middle">rws CLI &amp; lua/rws.lua</text>
+  <text class="body" x="208" y="67" text-anchor="middle">Commands, floating popups, Rex palette</text>
+
+  <rect class="box" x="424" y="18" width="376" height="68" rx="8"/>
+  <text class="title" x="612" y="45" text-anchor="middle">Custom Go tools</text>
+  <text class="body" x="612" y="67" text-anchor="middle">External CLIs, pickers, and dashboards</text>
+
+  <!-- Connectors: Row 1 -> Row 2 -->
+  <line x1="208" y1="86" x2="208" y2="122" stroke="#6e8cf0" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+  <line x1="612" y1="86" x2="612" y2="122" stroke="#9198a1" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Row 2: Public Go packages -->
+  <rect class="group" x="20" y="124" width="780" height="118" rx="10"/>
+  <text class="label" x="36" y="147">Public Go packages (github.com/RyanSaxe/rex-workspace)</text>
+
+  <rect class="box" x="36" y="160" width="240" height="66" rx="7"/>
+  <text class="sub-title" x="156" y="186" text-anchor="middle">worktree · layout · agents</text>
+  <text class="body" x="156" y="207" text-anchor="middle">Worktrees, layouts, agent trust</text>
+
+  <rect class="box" x="290" y="160" width="240" height="66" rx="7"/>
+  <text class="sub-title" x="410" y="186" text-anchor="middle">popup · kitty · markdown</text>
+  <text class="body" x="410" y="207" text-anchor="middle">Fuzzy UI, images, previews</text>
+
+  <rect class="accent" x="544" y="160" width="240" height="66" rx="7"/>
+  <text class="sub-title" x="664" y="186" text-anchor="middle">rex</text>
+  <text class="body" x="664" y="207" text-anchor="middle">Snapshots, -S RPCs, events</text>
+
+  <!-- Connectors: Row 2 -> Row 3 -->
+  <line x1="145" y1="242" x2="145" y2="288" stroke="#9198a1" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text class="edge" x="155" y="270">git + rex do</text>
+
+  <line x1="422" y1="242" x2="422" y2="288" stroke="#6e8cf0" stroke-width="1.5" marker-end="url(#arrow-accent)"/>
+  <text class="edge-accent" x="432" y="270">rex -S &lt;host&gt;</text>
+
+  <line x1="687" y1="242" x2="687" y2="288" stroke="#9198a1" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text class="edge" x="697" y="270">gh (optional)</text>
+
+  <!-- Row 3: Sources of truth -->
+  <rect class="box" x="20" y="290" width="250" height="100" rx="8"/>
+  <text class="sub-title" x="145" y="317" text-anchor="middle">Local Rex server &amp; git</text>
+  <text class="body" x="145" y="341" text-anchor="middle">~/worktrees/&lt;repo&gt;/&lt;name&gt;</text>
+  <text class="body" x="145" y="363" text-anchor="middle">Sessions, tabs, OSC 7501 status</text>
+
+  <rect class="accent" x="284" y="290" width="276" height="100" rx="8"/>
+  <text class="sub-title" x="422" y="317" text-anchor="middle">Remote Rex hosts</text>
+  <text class="body" x="422" y="341" text-anchor="middle">~/.local/share/rws/repos cache</text>
+  <text class="body" x="422" y="363" text-anchor="middle">Worktrees, tar/bundle sync, agents</text>
+
+  <rect class="box" x="574" y="290" width="226" height="100" rx="8"/>
+  <text class="sub-title" x="687" y="317" text-anchor="middle">GitHub</text>
+  <text class="body" x="687" y="341" text-anchor="middle">PR checkout (rws pr)</text>
+  <text class="body" x="687" y="363" text-anchor="middle">Squash-merge check (rws rm)</text>
+
+  <!-- Caption -->
+  <text class="body" x="410" y="416" text-anchor="middle">State lives in git, Rex servers, and GitHub (no local state database)</text>
+</svg>

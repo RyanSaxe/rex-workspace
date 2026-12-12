@@ -58,10 +58,11 @@ optional `gh`.
 - **Agent delivery:** `rex send` does not guarantee `--submit` on all preview
   builds; send text with `rex send -s S -b B -- TEXT` followed by
   `rex send-key -s S -b B enter`. `rex wait` waits for block exit, not agent
-  idle, so `--wait-idle` inspects `Snapshot` and then streams
-  `rex events --all --json` for `program_status` events.
-- **Remote file transfer:** Stream gzipped tar archives over `rex -S HOST do -`
-  rather than relying on `ssh`, `rsync`, or unreleased `rex cp` subcommands.
+  idle, so `--wait-idle` checks `rex block call -s S -b B program_status` and
+  then streams `rex events -s S --json` for `program_status` events.
+- **Remote file transfer:** Stream base64-encoded gzipped tar archives over
+  `rex -S HOST send` stdin into a transient remote session rather than relying
+  on `ssh`, `rsync`, or unreleased `rex cp` subcommands.
 - **Remote worktree layout:** Remote clones live under
   `~/.local/share/rws/repos/<owner>/<repo>` and remote worktrees under
   `~/worktrees/<repo>/<name>`. `rws rm --host` removes only the worktree and

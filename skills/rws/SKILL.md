@@ -5,8 +5,8 @@ description: Create, inspect, message, and clean up coding-agent worktrees acros
 
 # Rex Workspace (`rws`)
 
-`rws` manages git worktrees, Rex sessions/tabs, and cross-host coding agents
-without leaving Rex.
+`rws` manages git worktrees, Rex sessions and tabs, and cross-host coding
+agents without leaving Rex.
 
 ## When to use a worktree
 
@@ -22,52 +22,59 @@ without leaving Rex.
 # Local worktree
 rws new fix-auth --agent claude --prompt "Fix token refresh on 401 and add tests"
 
-# Remote Rex server (auto-clones into ~/.local/share/rws/repos/<owner>/<repo>)
+# Remote Rex server (caches clone in ~/.local/share/rws/repos/<owner>/<repo>)
 rws new bench-gpu --host linux-box --sync ignored --agent codex --prompt "Profile batch loader"
 
-# Check out a pull request into its own worktree
+# Check out a GitHub pull request into ~/worktrees/<repo>/pr-123
 rws pr 123 --prompt "Review and reproduce the test failure"
 ```
 
-- `NAME` becomes both the branch and folder name; use short kebab-case.
+- `NAME` becomes both the branch and folder name; use a single kebab-case
+  segment (no `/` or spaces).
 - Pass `--base origin/main` after fetching when branching from an updated base.
 - Pass `--sync none|ignored|dirty` with `--host` to control what local files
   transfer to the remote worktree (`ignored` is the default; `dirty` also ships
   uncommitted tracked and untracked files).
+- Pass `--tab` or `--session` to override `open_as` from `config.toml`.
 - Pass agent-specific flags after `--` (for example,
   `rws new fix-auth -- --effort high`).
-- Write a complete `--prompt`: goal, files to read, out-of-scope boundaries, and
-  how to verify. The spawned agent sees nothing of your conversation.
-- Run by an agent (non-TTY stdout), `rws new` opens the tab or session in the
-  background without switching the user's active view.
+- Write a complete `--prompt`: goal, files to read, out-of-scope boundaries,
+  and how to verify. The spawned agent sees nothing of your conversation.
+- When run with non-TTY stdout (such as from an agent), `rws new` and `rws pr`
+  open the tab or session in the background without switching the user's active
+  view.
 
 ## Discover and message agents across hosts
 
 ```sh
-# List worktrees and agent states (add --all for every Rex host)
+# List worktrees and agent states (pass --host LABEL or --all for remote hosts)
 rws ls --all --json
 
 # List active coding agents across hosts with status and block IDs
 rws agents --all --json
 
-# Send a follow-up message immediately (or wait until the agent is idle/done)
+# Send a follow-up message immediately, or wait until the agent is idle/done
 rws send dotfiles/fix-auth "Run the Linux eval check before opening the PR"
 rws send linux-box:dotfiles/bench-gpu "Report p95 latency" --wait-idle --timeout 5m
 ```
 
 - `TARGET` accepts a place label (`PROJECT/NAME`), a host-qualified label
-  (`HOST:PROJECT/NAME`), `HOST:SESSION/BLOCK`, or an exact Rex `block_id`.
-  Place-label lookup matches coding agents reporting Rex OSC 7501
-  `program_status`; pass an exact `block_id` to send to any other pane.
-- `rws send` submits immediately by default; pass `--wait-idle` when you want to
-  queue a message until the target agent finishes its current turn.
+  (`HOST:PROJECT/NAME` or `local:PROJECT/NAME`), `HOST:SESSION_ID/BLOCK_ID`, or
+  an exact Rex `block_id`. Omitting a host prefix searches local and all
+  configured hosts.
+- Place-label lookup matches panes reporting Rex OSC 7501 `program_status`;
+  pass an exact `block_id` to send to any other terminal pane.
+- `rws send` submits immediately by default; pass `--wait-idle` (with optional
+  `--timeout`, default `5m`) to wait until the target reports `idle`, `done`,
+  `blocked`, or `error`.
 - Only message another agent when coordinating work the user asked to split.
-- Run one-off commands in a place's tab with `rws tab DIR -- COMMAND`.
+- Run one-off commands in a place's tab with `rws tab DIR -- COMMAND [ARGS...]`.
 
 ## Clean up
 
 ```sh
-# Remove local or remote worktree, delete merged branch, close Rex tab/session
+# Remove local or remote worktree (NAME or PROJECT/NAME), delete merged branch,
+# and close the Rex tab or session
 rws rm fix-auth
 rws rm bench-gpu --host linux-box
 
@@ -75,6 +82,7 @@ rws rm bench-gpu --host linux-box
 rws gc --host linux-box
 ```
 
-`rws rm` refuses dirty worktrees and keeps unmerged branches (checking GitHub
-for squash-merged pull requests). Pass `--force` only when the user explicitly
-asks to discard uncommitted or unmerged work.
+Local `rws rm` refuses dirty worktrees and keeps unmerged branches (checking
+GitHub via `gh` for squash-merged pull requests). Remote `rws rm --host` runs
+`git branch -d` without calling `gh`. Pass `--force` only when the user
+explicitly asks to discard uncommitted or unmerged work.
