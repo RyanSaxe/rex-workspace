@@ -17,7 +17,6 @@ import (
 	"github.com/RyanSaxe/rex-workspace/popup"
 	"github.com/RyanSaxe/rex-workspace/rex"
 	"github.com/RyanSaxe/rex-workspace/worktree"
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/mattn/go-isatty"
 )
@@ -52,11 +51,7 @@ func (e Env) runPick(b rex.Backend, name string, asJSON bool) error {
 	if !strings.EqualFold(strings.TrimSpace(cfg.HeaderImage), "none") || cfg.Accent != "" {
 		draw = func() popup.Art { return e.headerArt(cfg, b.Images()) }
 	}
-	var placeholder tea.WindowSizeMsg
-	if _, ok := b.(rex.Rex); ok {
-		placeholder = tea.WindowSizeMsg{Width: 80, Height: 24}
-	}
-	return popup.Run(p, draw, placeholder)
+	return popup.Run(p, draw, popup.Placeholder(b))
 }
 
 func (e Env) buildPopup(b rex.Backend, cfg Config, name string) (popup.Popup, error) {

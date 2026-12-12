@@ -2,6 +2,7 @@
 package popup
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"slices"
@@ -178,9 +179,17 @@ func (m frame) listPane(w, h int) string {
 	case waiting:
 		return centerLines(w, h, m.spin.View()+Dim.Render(" loading "+m.p.Noun))
 	case len(l.Items()) == 0:
-		return centerLines(w, h, Green.Render("✓"), "", Dim.Render(m.p.Tabs[m.active].Empty))
+		return m.emptyPane(w, h)
 	}
 	return m.listFilterLine(w) + "\n\n" + l.View()
+}
+
+func (m frame) emptyPane(w, h int) string {
+	tab := m.p.Tabs[m.active]
+	if tab.NoEmptyIcon {
+		return centerLines(w, h, Dim.Render(tab.Empty))
+	}
+	return centerLines(w, h, Green.Render(cmp.Or(tab.EmptyIcon, "✓")), "", Dim.Render(tab.Empty))
 }
 
 func (m frame) listFilterLine(w int) string {

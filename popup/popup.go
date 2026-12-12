@@ -26,10 +26,19 @@ type Popup struct {
 	Actions []Action
 }
 
-type Tab struct{ Name, Empty string }
+// Tab defines one tab in a Popup header and its empty-state message.
+// When empty, EmptyIcon (default "✓") is drawn above Empty unless NoEmptyIcon
+// is true.
+type Tab struct {
+	Name, Empty string
+	EmptyIcon   string
+	NoEmptyIcon bool
+}
 
 // An Action is a key the footer lists and the frame runs, only while it
-// works on the tab and the selected row.
+// works on the tab and the selected row. Avoid single printable runes for Key
+// because actions run before fuzzy filtering; prefer "enter", "ctrl+*",
+// "alt+*", or function keys.
 type Action struct {
 	Key, Help string
 	Always    bool // runs with no row selected
@@ -38,6 +47,8 @@ type Action struct {
 	// gets the zero Row.
 	When func(tab int, r Row) bool
 	Run  func(r Row) tea.Cmd
+	// RunTab, when non-nil, runs instead of Run and receives the active tab index.
+	RunTab func(tab int, r Row) tea.Cmd
 }
 
 // A Row is up to two lines. It has four places: Title and Tag on its first
@@ -73,6 +84,11 @@ var (
 // Fg is a style in one of the terminal's 16 colors, by its number.
 func Fg(c string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(c)) }
 
+// HasDarkBackground reports whether the terminal has a dark background, so
+// callers can pass terminal polarity to renderers such as markdown.Options
+// without importing lipgloss directly.
+func HasDarkBackground() bool { return lipgloss.HasDarkBackground() }
+
 // What an action's command can return to the frame.
 type (
 	noticeMsg string
@@ -102,6 +118,18 @@ func Do(work func() error, then tea.Msg) tea.Cmd {
 			return noticeMsg(err.Error())
 		}
 		return then
+	}
+}
+
+// DoThen runs work off the UI and hands its returned message to the frame, or
+// work's error as a notice when work fails.
+func DoThen(work func() (tea.Msg, error)) tea.Cmd {
+	return func() tea.Msg {
+		msg, err := work()
+		if err != nil {
+			return noticeMsg(err.Error())
+		}
+		return msg
 	}
 }
 

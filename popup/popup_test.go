@@ -738,3 +738,135 @@ func TestPopupClampsTinyTerminalDimensions(t *testing.T) {
 		}
 	}
 }
+
+type stubSized struct{ w, h int }
+
+func (s stubSized) PlaceholderSize() (int, int) { return s.w, s.h }
+
+func TestPlaceholderAndHasDarkBackground(t *testing.T) {
+	if got := popup.Placeholder(stubSized{80, 24}); got != (tea.WindowSizeMsg{Width: 80, Height: 24}) {
+		t.Errorf("Placeholder(stubSized) = %+v, want 80x24", got)
+	}
+	if got := popup.Placeholder(struct{}{}); got != (tea.WindowSizeMsg{}) {
+		t.Errorf("Placeholder(plain) = %+v, want zero", got)
+	}
+	if got := popup.Placeholder(nil); got != (tea.WindowSizeMsg{}) {
+		t.Errorf("Placeholder(nil) = %+v, want zero", got)
+	}
+	if got, want := popup.HasDarkBackground(), lipgloss.HasDarkBackground(); got != want {
+		t.Errorf("HasDarkBackground() = %v, want %v", got, want)
+	}
+}
+
+func TestTabEmptyIconCustomization(t *testing.T) {
+	p := popup.Popup{
+		Noun: "items",
+		Tabs: []popup.Tab{
+			{Name: "Default", Empty: "Nothing here."},
+			{Name: "Custom", Empty: "All clear.", EmptyIcon: "*"},
+			{Name: "None", Empty: "Bare message.", NoEmptyIcon: true},
+		},
+		Load: func(int, func([]popup.Row)) ([]popup.Row, error) { return nil, nil },
+	}
+	m := popup.New(p, nil)
+	m, _ = m.Update(size)
+	m = popup.Drain(m, m.Init())
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "✓") || !strings.Contains(view, "Nothing here.") {
+		t.Errorf("default empty tab missing checkmark:\n%s", view)
+	}
+	tab := tea.KeyMsg{Type: tea.KeyTab}
+	m, cmd := m.Update(tab)
+	m = popup.Drain(m, cmd)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "*") || strings.Contains(view, "✓") || !strings.Contains(view, "All clear.") {
+		t.Errorf("custom empty tab wrong icon:\n%s", view)
+	}
+	m, cmd = m.Update(tab)
+	m = popup.Drain(m, cmd)
+	if view := ansi.Strip(m.View()); strings.Contains(view, "✓") || !strings.Contains(view, "Bare message.") {
+		t.Errorf("NoEmptyIcon tab still showed icon:\n%s", view)
+	}
+}
+
+func TestActionRunTabAndDoThenWithDrain(t *testing.T) {
+	var seenTabs []int
+	loads := 0
+	p := popup.Popup{
+		Noun: "items",
+		Tabs: []popup.Tab{{Name: "First", Empty: "empty"}, {Name: "Second", Empty: "empty"}},
+		Load: func(tab int, _ func([]popup.Row)) ([]popup.Row, error) {
+			loads++
+			if tab == 0 {
+				return []popup.Row{{ID: "row-0", Title: "row-0"}}, nil
+			}
+			return nil, nil
+		},
+		Actions: []popup.Action{
+			{
+				Key:    "ctrl+n",
+				Help:   "new",
+				Always: true,
+				Run:    func(popup.Row) tea.Cmd { t.Error("Run should not be called when RunTab is set"); return nil },
+				RunTab: func(tab int, _ popup.Row) tea.Cmd {
+					seenTabs = append(seenTabs, tab)
+					return popup.DoThen(func() (tea.Msg, error) {
+						if tab == 0 {
+							return nil, errors.New("cannot create on tab 0")
+						}
+						return popup.Reload("created on tab 1"), nil
+					})
+				},
+			},
+			{
+				Key:    "ctrl+a",
+				Help:   "ask",
+				Always: true,
+				Run: func(popup.Row) tea.Cmd {
+					return popup.Ask("name?", func(ans string) tea.Cmd {
+						return popup.Say("got " + ans)
+					})
+				},
+			},
+		},
+	}
+
+	m := popup.New(p, nil)
+	m, _ = m.Update(size)
+	m = popup.Drain(m, m.Init())
+	initialLoads := loads
+
+	// Tab 0: DoThen error shows notice in footer.
+	m, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlN})
+	m = popup.Drain(m, cmd)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "cannot create on tab 0") {
+		t.Errorf("expected DoThen error notice in footer:\n%s", view)
+	}
+
+	// Switch to empty tab 1: Always+RunTab runs with tab==1 and triggers Reload.
+	m, cmd = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = popup.Drain(m, cmd)
+	m, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlN})
+	m = popup.Drain(m, cmd)
+	if !slices.Equal(seenTabs, []int{0, 1}) {
+		t.Errorf("RunTab saw tabs %v, want [0 1]", seenTabs)
+	}
+	if loads <= initialLoads {
+		t.Errorf("expected DoThen Reload to re-run Load (loads=%d, initial=%d)", loads, initialLoads)
+	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "created on tab 1") {
+		t.Errorf("expected DoThen reload notice in footer:\n%s", view)
+	}
+
+	// Ask triggers cursor blink; Drain must skip it without hanging.
+	m, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlA})
+	m = popup.Drain(m, cmd)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "name?") {
+		t.Errorf("expected Ask prompt in footer:\n%s", view)
+	}
+	m, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ok")})
+	m = popup.Drain(m, cmd)
+	m, cmd = m.Update(enter)
+	m = popup.Drain(m, cmd)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "got ok") {
+		t.Errorf("expected Ask answer notice in footer:\n%s", view)
+	}
+}

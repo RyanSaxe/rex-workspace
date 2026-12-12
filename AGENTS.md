@@ -44,9 +44,9 @@ optional `gh`.
 ## Rex runtime quirks
 
 - **Initial float size:** Rex starts a floating popup at 80x24 before sending
-  the real dimensions. Pass `tea.WindowSizeMsg{Width: 80, Height: 24}` to
-  `popup.Run` when targeting `rex.Rex` so `WaitForSize` avoids a first-frame
-  layout flash.
+  the real dimensions. `rex.Rex.PlaceholderSize()` reports `(80, 24)`, so pass
+  `popup.Placeholder(b)` to `popup.Run` for `WaitForSize` to avoid a
+  first-frame layout flash.
 - **Session detection:** Rex 0.1.0-preview.23+ sets `REX_BLOCK` without
   `REX_SESSION`. Always resolve the session via `rex session inspect` when
   `REX_SESSION` is empty.

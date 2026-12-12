@@ -1,5 +1,6 @@
 -- Drop-in Rex Lua module for rws: floating popups, native command-palette
--- pickers (`rws_go` and `rws_agents`), and opt-in keybindings.
+-- pickers (`rws_go` and `rws_agents`), reusable float helpers (`float_of`,
+-- `open_float`, `pick_json`), and opt-in keybindings.
 --
 -- Usage in ~/.config/rex/init.lua:
 --   require("rws").setup({
@@ -18,9 +19,25 @@ local M = {}
 
 local SHELL = "com.superlogical.terminal.shell"
 local TERMINAL = "com.superlogical.terminal"
+local DEFAULT_BOUNDS = { 0.08, 0.08, 0.84, 0.84 }
 
-local function float_of(block_id)
-  local view = rex.session.view({})
+---@type table<string, boolean>
+local VALID_PICKERS = {
+  go = true,
+  worktrees = true,
+  agents = true,
+  sessions = true,
+  files = true,
+  keys = true,
+}
+
+---@type table<string, boolean>
+local PALETTE_ACTIONS = {
+  rws_go = true,
+  rws_agents = true,
+}
+
+local function find_float(view, block_id)
   for _, window in ipairs(view and view.windows or {}) do
     for _, layer in ipairs(window.layers) do
       for _, block in ipairs(layer.kind == "floating" and layer.blocks or {}) do
@@ -33,13 +50,35 @@ local function float_of(block_id)
   return nil, ""
 end
 
-local function open_float(label, command, cwd, bounds)
+local function focused_float()
+  local view = rex.session.view({})
+  for _, window in ipairs(view and view.windows or {}) do
+    if window.window_id == view.active_window_id and window.focused_block_id ~= nil then
+      return find_float(view, window.focused_block_id)
+    end
+  end
+  return nil, ""
+end
+
+function M.float_of(block_id)
+  return find_float(rex.session.view({}), block_id)
+end
+
+-- Opens command in a floating Rex layer that closes itself on exit.
+-- If the focused floating layer already has the same label, closes it instead
+-- (toggle-close on repeat keybind).
+function M.open_float(label, command, cwd, bounds)
+  local existing, existing_label = focused_float()
+  if existing ~= nil and existing_label == label then
+    rex.session.close_layer({ layer_id = existing })
+    return
+  end
   local closing = { "/bin/sh", "-c", '"$@"; rex --autostart=false do close_float', "float" }
   for _, arg in ipairs(command) do
     table.insert(closing, arg)
   end
   local _, err = rex.session.new_layer({
-    bounds = bounds,
+    bounds = bounds or DEFAULT_BOUNDS,
     focus = true,
     layout = rex.layout.block({ flavor = SHELL, label = label, options = { command = closing, cwd = cwd } }),
   })
@@ -48,7 +87,7 @@ local function open_float(label, command, cwd, bounds)
   end
 end
 
-local function pick_json(binary, name)
+function M.pick_json(binary, name)
   local res, err = rex.exec({ binary, "pick", name, "--json" })
   if res == nil then
     error(err, 0)
@@ -65,18 +104,23 @@ local function register_pick_action(binary, bounds)
     title = "Open Workspace Popup",
     args = { name = "string" },
     run = function(ctx, args)
-      local process = rex.block.call(TERMINAL, "process", { block_id = ctx.block_id })
-      local cwd = process and ((process.foreground and process.foreground.cwd) or process.cwd) or nil
-      local layer, label = float_of(ctx.block_id)
+      local target = binary .. ":" .. args.name
+      local layer, label = M.float_of(ctx.block_id)
+      if layer ~= nil and label == target then
+        rex.session.close_layer({ layer_id = layer })
+        return
+      end
       if layer ~= nil and label:sub(1, #binary + 1) == binary .. ":" then
         rex.session.close_layer({ layer_id = layer })
       end
+      local process = rex.block.call(TERMINAL, "process", { block_id = ctx.block_id })
+      local cwd = process and ((process.foreground and process.foreground.cwd) or process.cwd) or nil
       local command = { binary, "pick", args.name }
       if ctx.client_id ~= nil then
         table.insert(command, "--client")
         table.insert(command, ctx.client_id)
       end
-      open_float(binary .. ":" .. args.name, command, cwd, bounds)
+      M.open_float(target, command, cwd, bounds)
     end,
   })
 end
@@ -86,7 +130,7 @@ local function register_palette_actions(binary)
     name = "rws_go",
     title = "Workspace: Go to Folder or Worktree",
     run = function(ctx)
-      local items = pick_json(binary, "go")
+      local items = M.pick_json(binary, "go")
       local dir = rex.ui.pick({ title = "Go", placeholder = "Jump to folder or worktree…", items = items })
       if dir == nil then
         return
@@ -110,7 +154,7 @@ local function register_palette_actions(binary)
     name = "rws_agents",
     title = "Workspace: Go to Agent",
     run = function(ctx)
-      local items = pick_json(binary, "agents")
+      local items = M.pick_json(binary, "agents")
       local chosen = rex.ui.pick({ title = "Agents", placeholder = "Jump to agent…", items = items })
       if chosen == nil then
         return
@@ -128,16 +172,36 @@ local function register_palette_actions(binary)
   })
 end
 
+local function bind_keybinds(keybinds)
+  for name, key in pairs(keybinds or {}) do
+    if not VALID_PICKERS[name] and not PALETTE_ACTIONS[name] then
+      error(
+        "rws.setup: unknown keybind target "
+          .. tostring(name)
+          .. " (expected go, worktrees, sessions, agents, files, keys, rws_go, or rws_agents)",
+        0
+      )
+    end
+    if key ~= false and key ~= "" then
+      if VALID_PICKERS[name] then
+        rex.bind(key, "rws_pick", { name = name })
+      else
+        rex.bind(key, name)
+      end
+    end
+  end
+end
+
 function M.setup(opts)
   opts = opts or {}
   local binary = opts.binary or "rws"
-  local bounds = opts.bounds or { 0.08, 0.08, 0.84, 0.84 }
+  local bounds = opts.bounds or DEFAULT_BOUNDS
 
   rex.action({
     name = "close_float",
     title = "Close This Float",
     run = function(ctx)
-      local layer = float_of(ctx.block_id)
+      local layer = M.float_of(ctx.block_id)
       if layer ~= nil then
         rex.session.close_layer({ layer_id = layer })
       end
@@ -146,12 +210,7 @@ function M.setup(opts)
 
   register_pick_action(binary, bounds)
   register_palette_actions(binary)
-
-  for name, key in pairs(opts.keybinds or {}) do
-    if key ~= false and key ~= "" then
-      rex.bind(key, "rws_pick", { name = name })
-    end
-  end
+  bind_keybinds(opts.keybinds)
 end
 
 return M

@@ -367,6 +367,10 @@ func (r Rex) Current() (string, error) {
 
 func (r Rex) Images() kitty.Terminal { return kitty.Terminal{Draws: draws(r.term)} }
 
+// PlaceholderSize reports the initial 80x24 size Rex gives a new floating
+// pane before the app sends its real dimensions.
+func (Rex) PlaceholderSize() (int, int) { return 80, 24 }
+
 // draws says whether a terminal program draws Kitty images.
 func draws(term string) bool {
 	switch term {

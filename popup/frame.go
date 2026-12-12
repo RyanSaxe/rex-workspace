@@ -404,6 +404,16 @@ func (m frame) handlePhoneKey(key string) (frame, bool) {
 	return m, false
 }
 
+func (a Action) invoke(tab int, r Row) tea.Cmd {
+	if a.RunTab != nil {
+		return a.RunTab(tab, r)
+	}
+	if a.Run != nil {
+		return a.Run(r)
+	}
+	return nil
+}
+
 // runActionKey runs a popup's own key, or records an early Enter while rows
 // are still loading so typing a name and Enter goes to its top match.
 func (m *frame) runActionKey(key string) (tea.Cmd, bool) {
@@ -412,7 +422,7 @@ func (m *frame) runActionKey(key string) (tea.Cmd, bool) {
 	r, ok := m.selected()
 	for _, a := range m.p.Actions {
 		if a.Key == key && m.works(a) {
-			return a.Run(r), true
+			return a.invoke(m.active, r), true
 		}
 	}
 	if key == "enter" && !ok {

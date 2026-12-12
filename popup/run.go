@@ -1,12 +1,25 @@
-// Bubble Tea program entry point, popup stack navigation, and initial size waiting.
+// Bubble Tea program entry point, popup stack navigation, initial size waiting,
+// and synchronous command draining for tests.
 package popup
 
 import (
 	"slices"
 	"time"
 
+	"github.com/charmbracelet/bubbles/cursor"
+	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+// Placeholder returns the initial placeholder terminal size reported by v
+// (for example rex.Rex), or the zero size if v does not report one.
+func Placeholder(v any) tea.WindowSizeMsg {
+	if h, ok := v.(interface{ PlaceholderSize() (int, int) }); ok {
+		w, ht := h.PlaceholderSize()
+		return tea.WindowSizeMsg{Width: w, Height: ht}
+	}
+	return tea.WindowSizeMsg{}
+}
 
 // Run shows p until it quits, with the art that draw returns at the right of
 // every header. Each reload draws it again, so the art can change while the
@@ -20,6 +33,50 @@ func Run(p Popup, draw func() Art, placeholder tea.WindowSizeMsg) error {
 
 // New is p as a Bubble Tea model, for a program that runs its own.
 func New(p Popup, draw func() Art) tea.Model { return open(p, draw) }
+
+const maxDrainSteps = 1024
+
+var initialBlink = cursor.Blink()
+
+// Drain synchronously runs cmd (recursively flattening tea.BatchMsg) and feeds
+// resulting messages into m.Update until no follow-up commands remain or a
+// bounded step limit is reached. Infinite spinner and cursor-blink ticks are
+// skipped so popup unit tests run deterministically without hanging.
+func Drain(m tea.Model, cmd tea.Cmd) tea.Model {
+	if cmd == nil {
+		return m
+	}
+	queue := []tea.Cmd{cmd}
+	for steps := 0; len(queue) > 0 && steps < maxDrainSteps; steps++ {
+		next := queue[0]
+		queue = queue[1:]
+		if next == nil {
+			continue
+		}
+		msg := next()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			queue = append(slices.Clone([]tea.Cmd(batch)), queue...)
+			continue
+		}
+		if isIgnoredDrainMsg(msg) {
+			continue
+		}
+		var follow tea.Cmd
+		m, follow = m.Update(msg)
+		if follow != nil {
+			queue = append(queue, follow)
+		}
+	}
+	return m
+}
+
+func isIgnoredDrainMsg(msg tea.Msg) bool {
+	switch msg.(type) {
+	case nil, tea.QuitMsg, spinner.TickMsg, cursor.BlinkMsg:
+		return true
+	}
+	return msg == initialBlink
+}
 
 // sizeWait is the longest m waits for the terminal's real size. A terminal
 // whose real size is the placeholder draws m after it.

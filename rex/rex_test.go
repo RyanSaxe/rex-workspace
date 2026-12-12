@@ -141,3 +141,10 @@ func TestIsNoClientError(t *testing.T) {
 		t.Error("IsNoClientError(unrelated) = true")
 	}
 }
+
+func TestPlaceholderSize(t *testing.T) {
+	w, h := (rex.Rex{}).PlaceholderSize()
+	if w != 80 || h != 24 {
+		t.Errorf("Rex.PlaceholderSize() = (%d, %d), want (80, 24)", w, h)
+	}
+}
