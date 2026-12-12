@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,15 +23,15 @@ open_as = "tab"
 `
 
 func (e Env) runInit(installSkill bool) error {
-	rexDir := filepath.Join(filepath.Dir(e.ConfigDir), "rex")
-	if err := os.MkdirAll(rexDir, 0o750); err != nil {
+	rexDir := filepath.Join(cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(e.Home, ".config")), "rex")
+	if err := os.MkdirAll(rexDir, 0o750); err != nil { //nolint:gosec // creates user's XDG rex config directory
 		return err
 	}
 	luaPath := filepath.Join(rexDir, "rws.lua")
-	if err := os.WriteFile(luaPath, []byte(rexworkspace.LuaPlugin), 0o600); err != nil {
+	if err := os.WriteFile(luaPath, []byte(rexworkspace.LuaPlugin), 0o600); err != nil { //nolint:gosec // installs embedded rws.lua into user's XDG rex config directory
 		return err
 	}
-	fmt.Printf("wrote %s\n", tilde(e.Home, luaPath))
+	fmt.Printf("wrote %s\n", luaPath)
 
 	cfgPath := filepath.Join(e.ConfigDir, "config.toml")
 	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
@@ -40,7 +41,7 @@ func (e Env) runInit(installSkill bool) error {
 		if err := os.WriteFile(cfgPath, []byte(starterConfig), 0o600); err != nil {
 			return err
 		}
-		fmt.Printf("wrote %s\n", tilde(e.Home, cfgPath))
+		fmt.Printf("wrote %s\n", cfgPath)
 	}
 
 	if installSkill {
@@ -51,7 +52,7 @@ func (e Env) runInit(installSkill bool) error {
 		if err := os.WriteFile(skillPath, []byte(rexworkspace.SkillDoc), 0o600); err != nil {
 			return err
 		}
-		fmt.Printf("wrote %s\n", tilde(e.Home, skillPath))
+		fmt.Printf("wrote %s\n", skillPath)
 	}
 
 	fmt.Printf(`
@@ -66,6 +67,6 @@ Add to %s (pick any keybinds you like):
       keys = "alt+/",
     },
   })
-`, tilde(e.Home, filepath.Join(rexDir, "init.lua")))
+`, filepath.Join(rexDir, "init.lua"))
 	return nil
 }

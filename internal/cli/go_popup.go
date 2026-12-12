@@ -183,10 +183,11 @@ func (e Env) loadAgentRows(b rex.Backend) ([]popup.Row, error) {
 	rows := make([]popup.Row, len(ps))
 	for i := range ps {
 		p := ps[i]
-		parts := slices.DeleteFunc([]string{p.Label, tilde(e.Home, p.Folder), p.App}, func(v string) bool { return v == "" })
+		placeLabel := cmp.Or(p.TabName, p.Label)
+		parts := slices.DeleteFunc([]string{placeLabel, tilde(e.Home, p.Folder), p.App}, func(v string) bool { return v == "" })
 		rows[i] = popup.Row{
 			ID:        "agent:" + p.ID,
-			Title:     cmp.Or(p.Title, p.Label),
+			Title:     cmp.Or(p.Title, placeLabel),
 			Detail:    strings.Join(parts, " · "),
 			Qualifier: relAge(p.Updated),
 			Tag:       statusTag(p.Status),

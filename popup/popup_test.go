@@ -666,3 +666,75 @@ func TestEscReturnsToThePopupBelow(t *testing.T) {
 		t.Error("esc in the first popup didn't quit")
 	}
 }
+
+func TestPopupGuardsNilBodyEmptyTabsOutOfBoundsStartAndNilLoad(t *testing.T) {
+	// Empty Tabs, out-of-bounds Start, and nil Load must not panic.
+	m := popup.New(popup.Popup{Noun: "things", Start: 99}, nil)
+	m, _ = run(m, size, m.Init()())
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "things") {
+		t.Errorf("empty-tabs popup view unexpected:\n%s", view)
+	}
+
+	mNeg := popup.New(popup.Popup{
+		Noun:  "things",
+		Start: -5,
+		Tabs:  []popup.Tab{{Name: "One"}},
+		Load: func(int, func([]popup.Row)) ([]popup.Row, error) {
+			return []popup.Row{{ID: "1", Title: "row1"}}, nil
+		},
+		Fetch: func(popup.Row) (any, error) { return struct{ N int }{N: 42}, nil },
+		// Body intentionally nil: must fall back to fmt.Sprint without panicking.
+	}, nil)
+	mNeg, _ = run(mNeg, size, mNeg.Init()())
+	if view := ansi.Strip(mNeg.View()); !strings.Contains(view, "{42}") {
+		t.Errorf("nil Body fallback missing Sprint output:\n%s", view)
+	}
+}
+
+func TestPopupAccentIsPerFrameWithoutRace(t *testing.T) {
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+
+	origGlobal := popup.Accent
+	var wg sync.WaitGroup
+	for _, hex := range []string{"#ff0000", "#00ff00", "#0000ff", "#ffff00"} {
+		wg.Add(1)
+		go func(color string) {
+			defer wg.Done()
+			m := popup.New(
+				picker([]popup.Row{{ID: "a", Title: "a"}}, nil, new([]string)),
+				func() popup.Art { return popup.Art{Cells: "x", Cols: 1, Rows: 1, Accent: color} },
+			)
+			m, _ = run(m, size, m.Init()())
+			_ = m.View()
+		}(hex)
+	}
+	wg.Wait()
+
+	if popup.Accent.Render("x") != origGlobal.Render("x") {
+		t.Error("popup.Accent package global was mutated by popup.New")
+	}
+}
+
+func TestPopupClampsTinyTerminalDimensions(t *testing.T) {
+	p := picker([]popup.Row{{ID: "a", Title: "very-long-row-title-exceeding-width", Detail: "some-long-detail"}}, nil, new([]string))
+	for _, dim := range []tea.WindowSizeMsg{
+		{Width: 30, Height: 10},
+		{Width: 20, Height: 8},
+		{Width: 10, Height: 5},
+		{Width: 5, Height: 3},
+	} {
+		m := popup.New(p, func() popup.Art { return popup.Art{Cells: "art", Cols: 6, Rows: 3} })
+		m, _ = run(m, dim, m.Init()())
+		view := m.View()
+		if h := lipgloss.Height(view); h > dim.Height {
+			t.Errorf("%dx%d: rendered height %d exceeds %d", dim.Width, dim.Height, h, dim.Height)
+		}
+		for i, line := range strings.Split(view, "\n") {
+			if w := ansi.StringWidth(line); w > dim.Width {
+				t.Errorf("%dx%d: line %d width %d exceeds %d (%q)", dim.Width, dim.Height, i, w, dim.Width, ansi.Strip(line))
+			}
+		}
+	}
+}

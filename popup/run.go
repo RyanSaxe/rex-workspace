@@ -1,3 +1,4 @@
+// Bubble Tea program entry point, popup stack navigation, and initial size waiting.
 package popup
 
 import (
@@ -5,7 +6,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 // Run shows p until it quits, with the art that draw returns at the right of
@@ -85,9 +85,6 @@ func open(p Popup, draw func() Art) stack {
 	if draw != nil {
 		art = draw()
 	}
-	if art.Accent != "" {
-		Accent = lipgloss.NewStyle().Foreground(lipgloss.Color(art.Accent))
-	}
 	return stack{frames: []frame{newFrame(0, false, p, art)}, draw: draw, art: art, next: 1}
 }
 
@@ -128,7 +125,12 @@ func (s stack) resizeAll(msg tea.WindowSizeMsg) stack {
 }
 
 func (s stack) pushFrame(p Popup) (stack, tea.Cmd) {
-	f, _ := newFrame(s.next, true, p, s.art).update(s.size)
+	f := newFrame(s.next, true, p, s.art)
+	if s.art.Accent == "" {
+		f.accent = s.top().accent
+		f.restyle()
+	}
+	f, _ = f.update(s.size)
 	s.next++
 	s.frames = append(slices.Clone(s.frames), f)
 	return s, f.load()
@@ -158,9 +160,6 @@ func (s stack) applyArt(art Art) stack {
 	// Every frame shows the art in its header, and the header's height
 	// sets the room left for the list. A new mascot brings a new accent.
 	s.art, s.frames = art, slices.Clone(s.frames)
-	if s.art.Accent != "" {
-		Accent = lipgloss.NewStyle().Foreground(lipgloss.Color(s.art.Accent))
-	}
 	for i := range s.frames {
 		s.frames[i].art = s.art
 		s.frames[i].restyle()

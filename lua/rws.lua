@@ -66,7 +66,7 @@ local function register_pick_action(binary, bounds)
     args = { name = "string" },
     run = function(ctx, args)
       local process = rex.block.call(TERMINAL, "process", { block_id = ctx.block_id })
-      local cwd = process and process.cwd or nil
+      local cwd = process and ((process.foreground and process.foreground.cwd) or process.cwd) or nil
       local layer, label = float_of(ctx.block_id)
       if layer ~= nil and label:sub(1, #binary + 1) == binary .. ":" then
         rex.session.close_layer({ layer_id = layer })

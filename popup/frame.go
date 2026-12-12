@@ -1,12 +1,11 @@
+// Popup frame state, input routing, async tab/detail loading, and layout sizing.
 package popup
 
 import (
 	"cmp"
 	"fmt"
-	"io"
 	"runtime/debug"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -64,12 +63,17 @@ type frame struct {
 	spin    spinner.Model
 	input   textinput.Model
 	art     Art
+	accent  lipgloss.Style
 }
 
 func newFrame(id int, over bool, p Popup, art Art) frame {
-	m := frame{id: id, over: over, p: p, active: p.Start, started: time.Now(), lists: make([]list.Model, len(p.Tabs)), tabs: make([]tabLoad, len(p.Tabs)), cursors: make([]cursorState, len(p.Tabs)), details: map[string]detail{}, art: art}
+	if len(p.Tabs) == 0 {
+		p.Tabs = []Tab{{Name: cmp.Or(p.Noun, "Items"), Empty: "No items."}}
+	}
+	start := min(max(p.Start, 0), len(p.Tabs)-1)
+	m := frame{id: id, over: over, p: p, active: start, started: time.Now(), lists: make([]list.Model, len(p.Tabs)), tabs: make([]tabLoad, len(p.Tabs)), cursors: make([]cursorState, len(p.Tabs)), details: map[string]detail{}, art: art, accent: Accent}
 	for i := range m.lists {
-		l := list.New(nil, delegate{p.OneLine}, 0, 0)
+		l := list.New(nil, delegate{oneLine: p.OneLine, accent: m.accent}, 0, 0)
 		l.Filter = listFilter
 		l.SetShowTitle(false)
 		l.SetShowFilter(false) // listPane draws the filter row
@@ -85,13 +89,17 @@ func newFrame(id int, over bool, p Popup, art Art) frame {
 	return m
 }
 
-// restyle gives the parts that keep their own copy of Accent the current one.
+// restyle gives the parts that keep their own copy of the frame's accent the current one.
 func (m *frame) restyle() {
-	for i := range m.lists {
-		m.lists[i].Paginator.ActiveDot, m.lists[i].Paginator.InactiveDot = Accent.Render("•"), Dim.Render("•")
+	if m.art.Accent != "" {
+		m.accent = lipgloss.NewStyle().Foreground(lipgloss.Color(m.art.Accent))
 	}
-	m.spin.Style = Accent
-	m.input.PromptStyle, m.input.Cursor.Style = Accent, Accent
+	for i := range m.lists {
+		m.lists[i].SetDelegate(delegate{oneLine: m.p.OneLine, accent: m.accent})
+		m.lists[i].Paginator.ActiveDot, m.lists[i].Paginator.InactiveDot = m.accent.Render("•"), Dim.Render("•")
+	}
+	m.spin.Style = m.accent
+	m.input.PromptStyle, m.input.Cursor.Style = m.accent, m.accent
 }
 
 // load starts every tab's current load. Load runs in a goroutine, and the
@@ -161,7 +169,11 @@ func (m frame) runTabLoad(target tabTarget, activeDone chan struct{}, read func(
 	show := func(rows []Row) {
 		put(rowsMsg{frame: target.frame, tab: target.tab, gen: target.gen, rows: rows, more: read})
 	}
-	rows, err := m.p.Load(target.tab, show)
+	var rows []Row
+	var err error
+	if m.p.Load != nil {
+		rows, err = m.p.Load(target.tab, show)
+	}
 	put(rowsMsg{frame: target.frame, tab: target.tab, gen: target.gen, rows: rows, err: err})
 }
 
@@ -216,9 +228,13 @@ func (m frame) update(msg tea.Msg) (frame, tea.Cmd) {
 }
 
 func (m frame) resize(msg tea.WindowSizeMsg) frame {
-	m.w, m.h = max(msg.Width, 40), max(msg.Height, 12) // narrower would break the layout math
+	if msg.Width <= 0 || msg.Height <= 0 {
+		return m
+	}
+	m.w, m.h = msg.Width, msg.Height
+	lw, lh := max(0, m.leftW()-4), max(0, m.h-m.headerH()-4-m.footerH())
 	for i := range m.lists {
-		m.lists[i].SetSize(m.leftW()-4, m.h-m.headerH()-4-m.footerH())
+		m.lists[i].SetSize(lw, lh)
 	}
 	m.syncDetail()
 	return m
@@ -470,7 +486,7 @@ func (m frame) handleMouse(e tea.MouseMsg) (frame, tea.Cmd) {
 // rowAt is the index among the active list's shown rows of the row drawn at
 // the cell x, y, if there is one.
 func (m frame) rowAt(x, y int) (int, bool) {
-	l, d := m.lists[m.active], delegate{m.p.OneLine}
+	l, d := m.lists[m.active], delegate{oneLine: m.p.OneLine, accent: m.accent}
 	if !m.tabs[m.active].showsRows() || m.narrow() && m.phone == phoneDetails || x >= m.leftW() {
 		return 0, false
 	}
@@ -563,15 +579,24 @@ func (m frame) narrow() bool { return m.w < 80 }
 // details is all list.
 func (m frame) sideBySide() bool { return !m.narrow() && m.p.Fetch != nil }
 
+func (m frame) showArt() bool {
+	return m.art.Rows > 0 && m.w > m.art.Cols+4 && m.h >= m.art.Rows+m.footerH()+3
+}
+
 func (m frame) footerH() int {
-	if m.narrow() {
+	if m.narrow() && m.h >= 6 {
 		return 2
 	}
 	return 1
 }
 
 // headerH is the header's height: one row, or the art's when it is drawn.
-func (m frame) headerH() int { return max(1, m.art.Rows) }
+func (m frame) headerH() int {
+	if !m.showArt() {
+		return 1
+	}
+	return m.art.Rows
+}
 
 func (m frame) leftW() int {
 	if !m.sideBySide() {
@@ -583,9 +608,9 @@ func (m frame) leftW() int {
 
 func (m frame) rightW() int {
 	if !m.sideBySide() {
-		return m.w - 4
+		return max(1, m.w-4)
 	}
-	return m.w - m.leftW() - 5
+	return max(1, m.w-m.leftW()-5)
 }
 
 // shown is the row's details once they arrive, or nil.
@@ -611,7 +636,11 @@ func (m *frame) syncDetail() {
 	case string:
 		body = d
 	default:
-		body = m.p.Body(r, d, w)
+		if m.p.Body != nil {
+			body = m.p.Body(r, d, w)
+		} else {
+			body = fmt.Sprint(d)
+		}
 	}
 	lines := strings.Split(strings.ReplaceAll(body, "\t", "    "), "\n")
 	for i, line := range lines {
@@ -687,228 +716,7 @@ func (m frame) detailStatusLine(r Row, w int, loading bool) string {
 func (m frame) detailRule(w int) string {
 	if m.vp.Height > 0 && m.vp.TotalLineCount() > m.vp.Height {
 		pct := fmt.Sprintf(" %d%%", int(m.vp.ScrollPercent()*100))
-		return strings.Repeat("─", w-len(pct)) + pct
+		return ansi.Truncate(strings.Repeat("─", max(0, w-len(pct)))+pct, max(0, w), "")
 	}
-	return strings.Repeat("─", w)
-}
-
-// delegate draws every row of a popup the same height: two full lines, or
-// one when the popup asks for it. The list can't mix heights.
-type delegate struct{ oneLine bool }
-
-func (d delegate) Height() int {
-	if d.oneLine {
-		return 1
-	}
-	return 2
-}
-
-func (delegate) Spacing() int { return 1 }
-
-func (delegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
-
-func (d delegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	r := item.(Row)
-	bar, title := "  ", lipgloss.NewStyle()
-	if index == m.Index() {
-		bar, title = Accent.Render("│ "), Accent.Bold(true)
-	}
-	// Title and Tag on the first line, Detail and Qualifier on the second,
-	// each pair pushed to the edges.
-	tag := r.Tag.String()
-	if d.oneLine && r.Qualifier != "" {
-		tag = strings.TrimSpace(tag + " " + Dim.Render(fmt.Sprintf("%4s", r.Qualifier)))
-	}
-	tw := m.Width() - 2 - lipgloss.Width(tag) - 1 // bar, tag and its space
-	t := ansi.Truncate(r.Title, tw, "…")
-	matches := slices.DeleteFunc(slices.Clone(m.MatchesForItem(index)), func(i int) bool { return i >= len([]rune(t)) })
-	line1 := bar + lipgloss.StyleRunes(t, matches, title.Underline(true), title) +
-		strings.Repeat(" ", tw-ansi.StringWidth(t)+1) + tag
-	if d.oneLine {
-		_, _ = fmt.Fprint(w, line1)
-		return
-	}
-	qualifier := Dim.Render(r.Qualifier)
-	dw := m.Width() - 2 - lipgloss.Width(qualifier) - 1
-	detail := ansi.Truncate(r.Detail, dw, "…")
-	line2 := bar + Dim.Render(detail) +
-		strings.Repeat(" ", dw-ansi.StringWidth(detail)+1) + qualifier
-	_, _ = fmt.Fprint(w, line1+"\n"+line2)
-}
-
-func (m frame) view() string {
-	if m.w == 0 {
-		return "" // the first frame comes before the terminal size
-	}
-	// The image rides on the boxes' top border, a line that changes only with
-	// the size, so the terminal gets it again only after a resize repaints.
-	return m.renderHeader() + "\n" + m.art.Setup + m.renderBody() + "\n" + m.renderFooter()
-}
-
-func (m frame) tabCount(i int) string {
-	if !m.tabs[i].showsRows() {
-		return ""
-	}
-	n := strconv.Itoa(len(m.lists[i].Items()))
-	if m.tabs[i].busy() {
-		return Dim.Render(" ("+n+" ") + m.spin.View() + Dim.Render(")")
-	}
-	return Dim.Render(" (" + n + ")")
-}
-
-func (m frame) renderHeader() string {
-	tabs := make([]string, len(m.p.Tabs))
-	for i, t := range m.p.Tabs {
-		style := Dim
-		if i == m.active {
-			style = Accent.Bold(true)
-		}
-		tabs[i] = style.Render(t.Name) + m.tabCount(i)
-	}
-	// On a narrow screen the tabs before the active one give way to it, so
-	// it stays in view.
-	room, first := m.w-m.art.Cols-2, 0
-	from := func(first, last int) string {
-		lead := " "
-		if first > 0 {
-			lead = Dim.Render(" … ")
-		}
-		return lead + strings.Join(tabs[first:last], Dim.Render(" | "))
-	}
-	for first < m.active && lipgloss.Width(from(first, m.active+1)) > room {
-		first++
-	}
-	header := ansi.Truncate(from(first, len(tabs)), room, "…")
-	if m.art.Rows > 0 {
-		header = lipgloss.JoinHorizontal(lipgloss.Center, lipgloss.NewStyle().Width(m.w-m.art.Cols-1).Render(header), m.art.Cells)
-	}
-	return header
-}
-
-func (m frame) renderBody() string {
-	lw, bodyH := m.leftW(), m.h-m.headerH()-m.footerH()
-	left := box.Width(lw - 2).Height(bodyH - 2).Render(m.listPane(lw-4, bodyH-2))
-	r, ok := m.selected()
-	details := m.vp.View()
-	if head := m.detailHead(r, ok, m.rightW(), m.detailsSlow(r)); head != "" {
-		details = head + "\n" + details
-	}
-	right := box.Width(m.rightW() + 2).Height(bodyH - 2).Render(details)
-	if m.narrow() && m.phone == phoneDetails {
-		return right
-	}
-	if !m.sideBySide() {
-		return left
-	}
-	return lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
-}
-
-func (m frame) listPane(w, h int) string {
-	l, t := m.lists[m.active], m.tabs[m.active]
-	center := func(lines ...string) string {
-		for i, line := range lines {
-			lines[i] = lipgloss.NewStyle().Width(w).Align(lipgloss.Center).Render(line) // a line wider than the list would widen every line
-		}
-		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, lipgloss.JoinVertical(lipgloss.Center, lines...))
-	}
-	// A tab that has shown no rows yet is still waiting, even when a load
-	// showed it an empty list, so only a finished load says it's empty.
-	waiting := !t.showsRows() || len(l.Items()) == 0 && t.busy()
-	switch {
-	case t.showsErr():
-		return center(Red.Render("Could not load "+m.p.Noun), "", Dim.Width(w-4).Align(lipgloss.Center).Render(t.err.Error()), "", Dim.Render("^r to retry"))
-	case waiting && !slow(m.started):
-		return ""
-	case waiting:
-		return center(m.spin.View() + Dim.Render(" loading "+m.p.Noun))
-	case len(l.Items()) == 0:
-		return center(Green.Render("✓"), "", Dim.Render(m.p.Tabs[m.active].Empty))
-	}
-	return m.listFilterLine(w) + "\n\n" + l.View()
-}
-
-func (m frame) listFilterLine(w int) string {
-	l, t := m.lists[m.active], m.tabs[m.active]
-	filter, count := Dim.Render("/ type to filter"), ""
-	if query := l.FilterValue(); query != "" {
-		filter = Accent.Render("/ ") + query
-		count = Dim.Render(fmt.Sprintf("%d of %d", len(l.VisibleItems()), len(l.Items())))
-		if t.busy() {
-			count += " " + m.spin.View()
-		}
-	}
-	gap := strings.Repeat(" ", max(0, w-lipgloss.Width(filter)-lipgloss.Width(count)))
-	return ansi.Truncate(filter+gap+count, w, "…")
-}
-
-func (m frame) renderFooter() string {
-	switch m.foot.state {
-	case asking:
-		return ansi.Truncate(" "+Accent.Render("›")+" "+m.input.View(), m.w, "")
-	case notice:
-		return ansi.Truncate(" "+Accent.Render("›")+" "+m.foot.text, m.w, "…")
-	}
-	var parts []string
-	for _, k := range m.footerKeys() {
-		parts = append(parts, Dim.Bold(true).Render(k[0])+" "+Dim.Render(k[1]))
-	}
-	return m.wrapFooter(parts)
-}
-
-func (m frame) escHelp() string {
-	if m.lists[m.active].FilterValue() != "" {
-		return "clear"
-	}
-	if m.over {
-		return "back"
-	}
-	return "quit"
-}
-
-func (m frame) footerKeys() [][2]string {
-	esc := m.escHelp()
-	detailsAlone := m.narrow() && m.phone == phoneDetails
-	keys := [][2]string{{"↑↓", "move"}, {"tab", "switch"}}
-	if detailsAlone {
-		keys, esc = [][2]string{{"esc", "back"}, {"↑↓", "move"}, {"tab", "switch"}}, ""
-	} else if m.narrow() {
-		keys = append(keys, [2]string{"→", "details"})
-	}
-	if len(m.lists) == 1 {
-		keys = slices.DeleteFunc(keys, func(k [2]string) bool { return k[0] == "tab" })
-	}
-	keys = m.appendActionKeys(keys, detailsAlone)
-	if esc != "" {
-		keys = append(keys, [2]string{"esc", esc})
-	}
-	return keys
-}
-
-func (m frame) appendActionKeys(keys [][2]string, detailsAlone bool) [][2]string {
-	hasRefresh := false
-	for _, a := range m.p.Actions {
-		if m.works(a) {
-			keys = append(keys, [2]string{strings.ReplaceAll(a.Key, "ctrl+", "^"), a.Help})
-			hasRefresh = hasRefresh || a.Key == "ctrl+r"
-		}
-	}
-	if !hasRefresh {
-		keys = append(keys, [2]string{"^r", "refresh"})
-	}
-	if m.sideBySide() || detailsAlone {
-		keys = append(keys, [2]string{"^d/^u", "scroll"})
-	}
-	return keys
-}
-
-func (m frame) wrapFooter(parts []string) string {
-	sep := Dim.Render(" · ")
-	if !m.narrow() {
-		return ansi.Truncate(" "+strings.Join(parts, sep), m.w, "…")
-	}
-	fit := 1 // the keys that fit on the first line, and the rest go on the second
-	for fit < len(parts) && lipgloss.Width(" "+strings.Join(parts[:fit+1], sep)) <= m.w {
-		fit++
-	}
-	return ansi.Truncate(" "+strings.Join(parts[:fit], sep), m.w, "…") + "\n" + ansi.Truncate(" "+strings.Join(parts[fit:], sep), m.w, "…")
+	return strings.Repeat("─", max(0, w))
 }

@@ -55,11 +55,19 @@ func defaultEnv() Env {
 func (e Env) loadConfig() (Config, error) {
 	c := Config{OpenAs: "tab", SyntaxTheme: "terminal16", HeaderImage: "auto"}
 	path := filepath.Join(e.ConfigDir, "config.toml")
-	if _, err := toml.DecodeFile(path, &c); err != nil {
+	md, err := toml.DecodeFile(path, &c)
+	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return c, fmt.Errorf("reading %s: %w", path, err)
 		}
 		return c, nil
+	}
+	for k, spec := range c.Agents {
+		spec.Command = expandHome(e.Home, spec.Command)
+		if spec.PromptFlag == "" && md.IsDefined("agents", k, "prompt_flag") {
+			spec.ClearPromptFlag = true
+		}
+		c.Agents[k] = spec
 	}
 	if c.Agent != "" {
 		if _, ok := agents.ResolveSpec(c.Agent, c.Agents); !ok {
@@ -80,7 +88,7 @@ func (e Env) worktreeRoot(c Config) string {
 }
 
 func (e Env) editor(c Config) string {
-	return cmp.Or(c.Editor, os.Getenv("VISUAL"), os.Getenv("EDITOR"), "vi")
+	return expandHome(e.Home, cmp.Or(c.Editor, os.Getenv("VISUAL"), os.Getenv("EDITOR"), "vi"))
 }
 
 func (e Env) scanRoots(c Config) []string {

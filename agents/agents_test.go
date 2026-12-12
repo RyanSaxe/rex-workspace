@@ -130,3 +130,52 @@ func TestBuiltinAndCustomAgentSpecs(t *testing.T) {
 		t.Errorf("PromptArgsForSpec(aider) = %v", got)
 	}
 }
+
+func TestResolveSpecCanClearOrInheritBuiltinPromptFlag(t *testing.T) {
+	inherited, ok := agents.ResolveSpec("claude", map[string]agents.Spec{
+		"claude": {Args: []string{"--model", "sonnet"}},
+	})
+	if !ok || inherited.PromptFlag != "--" {
+		t.Fatalf("inherited claude spec = %+v (ok=%v), want PromptFlag '--'", inherited, ok)
+	}
+
+	cleared, ok := agents.ResolveSpec("claude", map[string]agents.Spec{
+		"claude": {ClearPromptFlag: true},
+	})
+	if !ok || cleared.PromptFlag != "" {
+		t.Fatalf("cleared claude spec = %+v (ok=%v), want empty PromptFlag", cleared, ok)
+	}
+	if got := agents.PromptArgsForSpec(cleared, "fix bug"); !slices.Equal(got, []string{"fix bug"}) {
+		t.Errorf("PromptArgsForSpec(cleared) = %v, want [fix bug]", got)
+	}
+}
+
+func TestTrustFolderHandlesEmptyAntigravitySettingsAndMissingFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
+
+	dir := t.TempDir()
+	// Missing settings.json is left absent.
+	if err := agents.TrustFolder(home, dir); err != nil {
+		t.Fatalf("TrustFolder with missing configs: %v", err)
+	}
+	settingsPath := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+	if _, err := os.Stat(settingsPath); err == nil {
+		t.Fatal("TrustFolder created missing Antigravity settings.json")
+	}
+
+	// Pre-created empty JSON object {} receives trustedWorkspaces.
+	writeFile(t, home, ".gemini/antigravity-cli/settings.json", "{}\n")
+	if err := agents.TrustFolder(home, dir); err != nil {
+		t.Fatalf("TrustFolder with {} settings.json: %v", err)
+	}
+	raw, err := os.ReadFile(settingsPath) //nolint:gosec // reads temp settings written by test
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"trustedWorkspaces"`) || !strings.Contains(string(raw), dir) {
+		t.Errorf("settings.json missing trustedWorkspaces entry for %s:\n%s", dir, raw)
+	}
+}

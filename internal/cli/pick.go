@@ -19,6 +19,7 @@ import (
 	"github.com/RyanSaxe/rex-workspace/worktree"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mattn/go-isatty"
 )
 
 type pickItem struct {
@@ -43,6 +44,9 @@ func (e Env) runPick(b rex.Backend, name string, asJSON bool) error {
 	p, err := e.buildPopup(b, cfg, name)
 	if err != nil {
 		return err
+	}
+	if !e.Interactive || !isatty.IsTerminal(os.Stdin.Fd()) || !isatty.IsTerminal(os.Stdout.Fd()) {
+		return fmt.Errorf("rws pick %s requires an interactive terminal (use --json for palette output)", name)
 	}
 	var draw func() popup.Art
 	if !strings.EqualFold(strings.TrimSpace(cfg.HeaderImage), "none") || cfg.Accent != "" {
@@ -207,10 +211,11 @@ func (e Env) agentPickItems(b rex.Backend) ([]pickItem, error) {
 	})
 	items := make([]pickItem, 0, len(ps))
 	for _, p := range ps {
-		sub := strings.Join(slices.DeleteFunc([]string{p.Label, tilde(e.Home, p.Folder), p.App}, func(v string) bool { return v == "" }), " · ")
+		placeLabel := cmp.Or(p.TabName, p.Label)
+		sub := strings.Join(slices.DeleteFunc([]string{placeLabel, tilde(e.Home, p.Folder), p.App}, func(v string) bool { return v == "" }), " · ")
 		items = append(items, pickItem{
 			ID:        p.Session + "|" + p.ID,
-			Title:     cmp.Or(p.Title, p.Label),
+			Title:     cmp.Or(p.Title, placeLabel),
 			Subtitle:  sub,
 			Icon:      "terminal",
 			Detail:    p.Status.String(),
@@ -258,8 +263,12 @@ func absDir(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(abs); err != nil {
+	info, err := os.Stat(abs)
+	if err != nil {
 		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is not a folder", abs)
 	}
 	return abs, nil
 }

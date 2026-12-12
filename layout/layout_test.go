@@ -73,3 +73,29 @@ func TestZshReadsALineBackAsItsWords(t *testing.T) {
 		t.Errorf("zsh read the line back as %s (%v), want %s", out, err, want)
 	}
 }
+
+func TestLoadValidatesPaneSize(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"neg":  "[[pane]]\nsize = -5\n",
+		"full": "[[pane]]\nsize = 100\n",
+		"over": "[[pane]]\nsize = 150\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name+".toml"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := layout.Load(dir, name, nil, nil); err == nil {
+			t.Errorf("layout %s unexpectedly loaded with invalid size", name)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "valid.toml"), []byte("[[pane]]\nsize = 1\n\n[[pane]]\nsize = 99\n\n[[pane]]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	panes, err := layout.Load(dir, "valid", nil, nil)
+	if err != nil {
+		t.Fatalf("valid layout failed: %v", err)
+	}
+	if panes[0].Size != 1 || panes[1].Size != 99 || panes[2].Size != 50 {
+		t.Errorf("sizes = [%d %d %d], want [1 99 50]", panes[0].Size, panes[1].Size, panes[2].Size)
+	}
+}

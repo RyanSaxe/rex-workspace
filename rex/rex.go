@@ -61,7 +61,11 @@ func cleanRexEnv() []string {
 // IsNoClientError reports whether err failed solely because no Rex GUI app
 // client is attached to focus a place.
 func IsNoClientError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "no app client is connected")
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "no app client is connected") || strings.Contains(msg, "no client is targeted")
 }
 
 // rex never starts a server: it only works with the one Rex already runs.
@@ -448,7 +452,7 @@ func followRexEvents(changed func()) {
 		err = cmd.Start()
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "ws: rex events:", err)
+		fmt.Fprintln(os.Stderr, "rex: events:", err)
 		return
 	}
 	lines := bufio.NewScanner(out)

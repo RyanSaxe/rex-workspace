@@ -81,6 +81,22 @@ func TestGoPopupLoadAndPreview(t *testing.T) {
 	}
 }
 
+func TestAgentsTabUsesWorktreeTabLabel(t *testing.T) {
+	home, proj := seedDemoRepo(t)
+	env := Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
+	cfg := Config{OpenAs: "tab", SyntaxTheme: "terminal16"}
+	tabBackend := &stubBackend{
+		snap: rex.Snapshot{
+			Sessions: []rex.Session{{ID: "s1", Label: "repos/demo"}},
+			Panes:    []rex.Pane{{Session: "s1", Label: "repos/demo", Tab: "w2", TabName: "demo/feat-osc", ID: "b2", Folder: proj, App: "claude", Status: rex.Working}},
+		},
+	}
+	tabRows, err := env.goPopup(tabBackend, cfg, goTabAgents).Load(goTabAgents, nil)
+	if err != nil || len(tabRows) != 1 || tabRows[0].Title != "demo/feat-osc" || !strings.Contains(tabRows[0].Detail, "demo/feat-osc") {
+		t.Fatalf("tab-mode agent row = %+v (%v), want Title/Detail with demo/feat-osc", tabRows, err)
+	}
+}
+
 func TestAgentsTabExcludesFolderActions(t *testing.T) {
 	home, proj := seedDemoRepo(t)
 	env := Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}

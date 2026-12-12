@@ -33,11 +33,40 @@ func Run(env Env, args []string, backend func(client string) rex.Backend) error 
 		return nil
 	}
 	cmd, rest := args[0], args[1:]
-	if slices.Contains(rest, "-h") || slices.Contains(rest, "--help") {
+	if wantsHelp(cmd, rest) {
 		fmt.Print(usageText)
 		return nil
 	}
 	return dispatch(env, cmd, rest, backend)
+}
+
+func wantsHelp(cmd string, rest []string) bool {
+	if idx := slices.Index(rest, "--"); idx >= 0 {
+		rest = rest[:idx]
+	}
+	if cmd == "send" {
+		return sendWantsHelp(rest)
+	}
+	return slices.Contains(rest, "-h") || slices.Contains(rest, "--help")
+}
+
+// sendWantsHelp only treats -h/--help before TARGET as help for `rws send TARGET TEXT`.
+func sendWantsHelp(rest []string) bool {
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		if a == "-h" || a == "--help" {
+			return true
+		}
+		if a == "--timeout" {
+			i++
+			continue
+		}
+		if a == "--wait-idle" || strings.HasPrefix(a, "--") {
+			continue
+		}
+		return false
+	}
+	return false
 }
 
 type parsedFlags struct {
@@ -140,7 +169,7 @@ func runTab(env Env, rest []string, backend func(string) rex.Backend) error {
 	p, err := parseFlags(rest, nil, nil)
 	if err != nil || len(p.pos) != 1 || len(p.extra) == 0 {
 		if err == nil {
-			err = errors.New("usage: rws tab DIR -- COMMAND")
+			err = errors.New("usage: rws tab DIR -- COMMAND [ARGS...]")
 		}
 		return err
 	}
@@ -155,7 +184,7 @@ func runNew(env Env, rest []string, backend func(string) rex.Backend) error {
 	p, err := parseFlags(rest, []string{"agent", "prompt", "base", "layout", "host", "sync"}, []string{"tab", "session"})
 	if err != nil || len(p.pos) != 1 {
 		if err == nil {
-			err = errors.New("usage: rws new NAME [--host LABEL] [--sync none|ignored|dirty] [--agent CLI] [--prompt TEXT] [--base REF] [--layout NAME] [--tab | --session]")
+			err = errors.New("usage: rws new NAME [--host LABEL] [--sync none|ignored|dirty] [--agent CLI] [--prompt TEXT] [--base REF] [--layout NAME] [--tab | --session] [-- FLAGS...]")
 		}
 		return err
 	}
@@ -181,7 +210,7 @@ func runPR(env Env, rest []string, backend func(string) rex.Backend) error {
 	p, err := parseFlags(rest, []string{"agent", "prompt", "layout"}, []string{"tab", "session"})
 	if err != nil || len(p.pos) != 1 {
 		if err == nil {
-			err = errors.New("usage: rws pr NUMBER [--agent CLI] [--prompt TEXT] [--layout NAME] [--tab | --session]")
+			err = errors.New("usage: rws pr NUMBER [--agent CLI] [--prompt TEXT] [--layout NAME] [--tab | --session] [-- FLAGS...]")
 		}
 		return err
 	}
@@ -237,21 +266,70 @@ func runAgentsCmd(env Env, rest []string) error {
 	return env.printAgents(p.vals["host"], p.bools["all"], p.bools["json"])
 }
 
-func runSendCmd(env Env, rest []string) error {
-	p, err := parseFlags(rest, []string{"timeout"}, []string{"wait-idle"})
-	if err != nil || len(p.pos) < 2 {
-		if err == nil {
-			err = errors.New("usage: rws send TARGET TEXT [--wait-idle] [--timeout 5m]")
+type sendArgs struct {
+	target, text, timeout string
+	waitIdle              bool
+}
+
+func consumeSendFlag(args []string, i int, hasTarget bool, out *sendArgs) (next int, handled bool, err error) {
+	a := args[i]
+	switch {
+	case a == "--wait-idle":
+		out.waitIdle = true
+		return i, true, nil
+	case a == "--timeout":
+		if i+1 >= len(args) {
+			return i, true, errors.New("--timeout requires a value")
 		}
+		out.timeout = args[i+1]
+		return i + 1, true, nil
+	case strings.HasPrefix(a, "--timeout="):
+		out.timeout = strings.TrimPrefix(a, "--timeout=")
+		return i, true, nil
+	case !hasTarget && strings.HasPrefix(a, "--"):
+		return i, true, fmt.Errorf("unknown flag %s", a)
+	default:
+		return i, false, nil
+	}
+}
+
+func parseSendArgs(args []string) (sendArgs, error) {
+	var out sendArgs
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		next, handled, err := consumeSendFlag(args, i, len(pos) > 0, &out)
+		if err != nil {
+			return out, err
+		}
+		if handled {
+			i = next
+			continue
+		}
+		pos = append(pos, args[i])
+	}
+	if len(pos) < 2 {
+		return out, errors.New("usage: rws send TARGET TEXT [--wait-idle] [--timeout 5m]")
+	}
+	out.target, out.text = pos[0], strings.Join(pos[1:], " ")
+	return out, nil
+}
+
+func runSendCmd(env Env, rest []string) error {
+	s, err := parseSendArgs(rest)
+	if err != nil {
 		return err
 	}
 	timeout := 5 * time.Minute
-	if raw := p.vals["timeout"]; raw != "" {
-		if timeout, err = time.ParseDuration(raw); err != nil {
-			return fmt.Errorf("invalid --timeout %q: %w", raw, err)
+	if s.timeout != "" {
+		if timeout, err = time.ParseDuration(s.timeout); err != nil {
+			return fmt.Errorf("invalid --timeout %q: %w", s.timeout, err)
 		}
 	}
-	return env.sendToAgent(p.pos[0], strings.Join(p.pos[1:], " "), p.bools["wait-idle"], timeout)
+	return env.sendToAgent(s.target, s.text, s.waitIdle, timeout)
 }
 
 func runPickCmd(env Env, rest []string, backend func(string) rex.Backend) error {
@@ -277,7 +355,7 @@ const usageText = `rws - Rex workspace manager for local and remote worktrees, c
 
 Usage:
   rws open DIR [--layout NAME] [--tab | --session] [--client ID]
-  rws tab DIR -- COMMAND...
+  rws tab DIR -- COMMAND [ARGS...]
   rws new NAME [--host LABEL] [--sync none|ignored|dirty] [--agent CLI] [--prompt TEXT] [--base REF] [--layout NAME] [--tab | --session] [-- FLAGS...]
   rws pr NUMBER [--agent CLI] [--prompt TEXT] [--layout NAME] [--tab | --session] [-- FLAGS...]
   rws ls [--host LABEL | --all] [--json]

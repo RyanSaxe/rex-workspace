@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -26,8 +27,14 @@ type startOpts struct {
 	show                            bool
 }
 
-func needsAgent(s startOpts) bool {
-	return cmp.Or(s.layout, "agent") == "agent" || s.agent != "" || s.prompt != ""
+func panesUseAgent(panes []layout.Pane) bool {
+	return slices.ContainsFunc(panes, func(p layout.Pane) bool {
+		return strings.Contains(p.Run, "{agent}") || strings.Contains(p.Run, "{prompt}")
+	})
+}
+
+func needsAgent(s startOpts, panes []layout.Pane) bool {
+	return s.agent != "" || s.prompt != "" || panesUseAgent(panes)
 }
 
 func trustWorktreeDir(home, dir string) error {
@@ -92,6 +99,10 @@ func (e Env) createPlace(b rex.Backend, snap rex.Snapshot, dir string, s startOp
 		return []string{v}
 	}
 	layoutName := cmp.Or(s.layout, "agent")
+	rawPanes, err := layout.Load(e.LayoutsDir, layoutName, builtinLayouts, nil)
+	if err != nil {
+		return rex.Place{}, err
+	}
 	vars := map[string][]string{
 		"{editor}": {e.editor(c)},
 		"{pr}":     word(s.pr),
@@ -99,7 +110,7 @@ func (e Env) createPlace(b rex.Backend, snap rex.Snapshot, dir string, s startOp
 		"{dir}":    {dir},
 		"{name}":   {filepath.Base(dir)},
 	}
-	if needsAgent(s) {
+	if needsAgent(s, rawPanes) {
 		spec, specErr := e.resolveAgentSpec(c, s.agent)
 		if specErr != nil {
 			return rex.Place{}, specErr
@@ -205,15 +216,15 @@ func (e Env) openFile(b rex.Backend, cfg Config, dir, path string) error {
 }
 
 func (e Env) validateStartOpts(c Config, s startOpts) (agents.Spec, error) {
+	panes, err := layout.Load(e.LayoutsDir, cmp.Or(s.layout, "agent"), builtinLayouts, nil)
+	if err != nil {
+		return agents.Spec{}, err
+	}
 	var spec agents.Spec
-	if needsAgent(s) {
-		var err error
+	if needsAgent(s, panes) {
 		if spec, err = e.resolveAgentSpec(c, s.agent); err != nil {
 			return agents.Spec{}, err
 		}
-	}
-	if _, err := layout.Load(e.LayoutsDir, cmp.Or(s.layout, "agent"), builtinLayouts, nil); err != nil {
-		return agents.Spec{}, err
 	}
 	return spec, nil
 }

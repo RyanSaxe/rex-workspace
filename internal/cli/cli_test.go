@@ -1,9 +1,13 @@
 package cli_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/RyanSaxe/rex-workspace/internal/cli"
@@ -171,15 +175,27 @@ prompt_flag = "-p"
 func TestInitRespectsXDGConfigDirAndFlagValidation(t *testing.T) {
 	home := t.TempDir()
 	xdg := filepath.Join(t.TempDir(), "xdg-cfg")
-	env := cli.Env{Home: home, ConfigDir: filepath.Join(xdg, "rws"), LayoutsDir: filepath.Join(xdg, "rws", "layouts"), Worktrees: filepath.Join(home, "worktrees")}
-	if err := cli.Run(env, []string{"init"}, func(string) rex.Backend { return &recorder{} }); err != nil {
-		t.Fatalf("rws init failed: %v", err)
-	}
+	customRws := filepath.Join(t.TempDir(), "custom-rws")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	env := cli.Env{Home: home, ConfigDir: customRws, LayoutsDir: filepath.Join(customRws, "layouts"), Worktrees: filepath.Join(home, "worktrees")}
+
+	stdout := captureStdout(t, func() {
+		if err := cli.Run(env, []string{"init", "--skill"}, func(string) rex.Backend { return &recorder{} }); err != nil {
+			t.Fatalf("rws init failed: %v", err)
+		}
+	})
 	if _, err := os.Stat(filepath.Join(xdg, "rex", "rws.lua")); err != nil {
-		t.Errorf("rws.lua not written under XDG config dir: %v", err)
+		t.Errorf("rws.lua not written under XDG_CONFIG_HOME/rex: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".config", "rex", "rws.lua")); err == nil {
-		t.Errorf("rws.lua leaked into ~/.config/rex despite custom XDG config dir")
+	if _, err := os.Stat(filepath.Join(customRws, "config.toml")); err != nil {
+		t.Errorf("config.toml not written under RWS_CONFIG_DIR: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(customRws), "rex", "rws.lua")); err == nil {
+		t.Errorf("rws.lua leaked beside RWS_CONFIG_DIR instead of XDG_CONFIG_HOME/rex")
+	}
+	wantSkill := filepath.Join(home, ".agents", "skills", "rws", "SKILL.md")
+	if !strings.Contains(stdout, "wrote "+wantSkill) {
+		t.Errorf("init --skill output missing expanded skill path %q:\n%s", wantSkill, stdout)
 	}
 	for _, args := range [][]string{
 		{"ls", "--host", "gpu", "--all"},
@@ -189,6 +205,221 @@ func TestInitRespectsXDGConfigDirAndFlagValidation(t *testing.T) {
 		if err := cli.Run(env, args, func(string) rex.Backend { return &recorder{} }); err == nil {
 			t.Errorf("rws %v unexpectedly succeeded", args)
 		}
+	}
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	orig := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	defer func() { os.Stdout = orig }()
+	fn()
+	_ = w.Close()
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, r)
+	_ = r.Close()
+	return buf.String()
+}
+
+func TestOpenRejectsFile(t *testing.T) {
+	home := t.TempDir()
+	repo := t.TempDir()
+	file := filepath.Join(repo, "README.md")
+	if err := os.WriteFile(file, []byte("hi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := cli.Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
+	if err := cli.Run(env, []string{"open", file}, func(string) rex.Backend { return &recorder{} }); err == nil || !strings.Contains(err.Error(), "is not a folder") {
+		t.Errorf("rws open FILE = %v, want 'is not a folder'", err)
+	}
+}
+
+func TestHelpRespectsDoubleDash(t *testing.T) {
+	home := t.TempDir()
+	cfgDir := filepath.Join(home, ".config", "rws")
+	if err := os.MkdirAll(cfgDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("agent = \"claude\"\nopen_as = \"session\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	initRepo(t, repo)
+	realRepo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	env := cli.Env{Home: home, ConfigDir: cfgDir, LayoutsDir: filepath.Join(cfgDir, "layouts"), Worktrees: filepath.Join(home, "worktrees")}
+	label := worktree.LabelFor(realRepo, home)
+	tabRec := &recorder{
+		snapshot: rex.Snapshot{
+			Sessions: []rex.Session{{ID: "s:repo", Label: label}},
+			Panes:    []rex.Pane{{Session: "s:repo", Label: label, ID: "b1", Tab: "w1", Focused: true, Landing: true}},
+		},
+	}
+	if err := cli.Run(env, []string{"tab", realRepo, "--", "echo", "--help"}, func(string) rex.Backend { return tabRec }); err != nil {
+		t.Fatalf("rws tab -- echo --help failed: %v", err)
+	}
+	if len(tabRec.tabs) != 1 || !slices.Equal(tabRec.tabs[0], []string{label, realRepo, "echo", "--help"}) {
+		t.Errorf("tab args = %v, want [[%s %s echo --help]]", tabRec.tabs, label, realRepo)
+	}
+
+	newRec := &recorder{}
+	if err := cli.Run(env, []string{"new", "foo", "--", "--help"}, func(string) rex.Backend { return newRec }); err != nil {
+		t.Fatalf("rws new -- --help failed: %v", err)
+	}
+	if len(newRec.made) != 1 || newRec.made[0].panes[0].Run != "claude --help" {
+		t.Errorf("new pane run = %+v, want 'claude --help'", newRec.made)
+	}
+}
+
+func TestSendForwardsHelpTextAfterTarget(t *testing.T) {
+	home := t.TempDir()
+	env := cli.Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
+	bin := t.TempDir()
+	sentLog := filepath.Join(bin, "sent")
+	rexShim := `#!/bin/sh
+if [ "$2" = "do" ] && [ "$3" = "-" ]; then
+  cat >/dev/null
+  printf '{"sessions":[{"id":"s1","label":"demo"}],"panes":[{"session":"s1","label":"demo","id":"block:1","status":"idle","updated":"2026-12-12T00:00:00Z","shown":{}}]}\n'
+  exit 0
+fi
+if [ "$2" = "host" ] && [ "$3" = "ls" ]; then
+  printf '{"hosts":[]}\n'
+  exit 0
+fi
+echo "$*" >> ` + sentLog + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "rex"), []byte(rexShim), 0o700); err != nil { //nolint:gosec // test writes executable rex shim in temp PATH
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	if err := cli.Run(env, []string{"send", "local:demo", "--help"}, func(string) rex.Backend { return &recorder{} }); err != nil {
+		t.Fatalf("rws send target --help failed: %v", err)
+	}
+	raw, err := os.ReadFile(sentLog) //nolint:gosec // reads temp test log
+	if err != nil || !strings.Contains(string(raw), "-- --help") {
+		t.Errorf("rws send did not forward --help as text (%v):\n%s", err, raw)
+	}
+}
+
+func TestCustomLayoutRequiresConfiguredAgentUpfront(t *testing.T) {
+	home := t.TempDir()
+	cfgDir := filepath.Join(home, ".config", "rws")
+	layoutsDir := filepath.Join(cfgDir, "layouts")
+	if err := os.MkdirAll(layoutsDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	customLayout := "[[pane]]\nrun = \"{agent} {prompt}\"\nfocus = true\n"
+	if err := os.WriteFile(filepath.Join(layoutsDir, "pair.toml"), []byte(customLayout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	initRepo(t, repo)
+	t.Chdir(repo)
+
+	env := cli.Env{Home: home, ConfigDir: cfgDir, LayoutsDir: layoutsDir, Worktrees: filepath.Join(home, "worktrees")}
+	rec := &recorder{}
+	if err := cli.Run(env, []string{"new", "no-agent", "--layout", "pair"}, func(string) rex.Backend { return rec }); err == nil || !strings.Contains(err.Error(), "no agent configured") {
+		t.Fatalf("rws new --layout pair without agent = %v, want 'no agent configured'", err)
+	}
+	if len(rec.made) != 0 {
+		t.Errorf("Rex places were created despite missing agent: %+v", rec.made)
+	}
+	if _, err := os.Stat(filepath.Join(env.Worktrees, filepath.Base(repo), "no-agent")); err == nil {
+		t.Errorf("worktree directory was created despite upfront validation failure")
+	}
+}
+
+func TestCustomLayoutExpandsTildeAndClearsPromptFlag(t *testing.T) {
+	home := t.TempDir()
+	cfgDir := filepath.Join(home, ".config", "rws")
+	layoutsDir := filepath.Join(cfgDir, "layouts")
+	if err := os.MkdirAll(layoutsDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	customLayout := "[[pane]]\nrun = \"{agent} {prompt}\"\nfocus = true\n\n[[pane]]\nrun = \"{editor}\"\n"
+	if err := os.WriteFile(filepath.Join(layoutsDir, "pair.toml"), []byte(customLayout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `agent = "claude"
+open_as = "session"
+editor = "~/bin/my-ed"
+
+[agents.claude]
+command = "~/bin/my-claude"
+prompt_flag = ""
+`
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	initRepo(t, repo)
+	t.Chdir(repo)
+
+	env := cli.Env{Home: home, ConfigDir: cfgDir, LayoutsDir: layoutsDir, Worktrees: filepath.Join(home, "worktrees")}
+	rec := &recorder{}
+	if err := cli.Run(env, []string{"new", "with-pair", "--layout", "pair", "--prompt", "ship it"}, func(string) rex.Backend { return rec }); err != nil {
+		t.Fatalf("rws new --layout pair with configured agent failed: %v", err)
+	}
+	if len(rec.made) != 1 || len(rec.made[0].panes) != 2 {
+		t.Fatalf("made = %+v, want 1 place with 2 panes", rec.made)
+	}
+	wantAgent := filepath.Join(home, "bin", "my-claude") + " 'ship it'"
+	if got := rec.made[0].panes[0].Run; got != wantAgent {
+		t.Errorf("pane 0 = %q, want %q", got, wantAgent)
+	}
+	wantEd := filepath.Join(home, "bin", "my-ed")
+	if got := rec.made[0].panes[1].Run; got != wantEd {
+		t.Errorf("pane 1 = %q, want %q", got, wantEd)
+	}
+}
+
+func TestPickNonTTYErrorsAndTabModeAgentTitles(t *testing.T) {
+	home := t.TempDir()
+	env := cli.Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
+
+	// Non-TTY `rws pick go` fails immediately instead of hanging.
+	if err := cli.Run(env, []string{"pick", "go"}, func(string) rex.Backend { return &recorder{} }); err == nil || !strings.Contains(err.Error(), "interactive terminal") {
+		t.Errorf("non-TTY rws pick go = %v, want interactive terminal error", err)
+	}
+
+	// Tab-mode worktree agents use their tab/place label as title instead of
+	// repeating the parent session label.
+	rec := &recorder{
+		snapshot: rex.Snapshot{
+			Sessions: []rex.Session{{ID: "s1", Label: "repos/demo-app"}},
+			Panes: []rex.Pane{
+				{Session: "s1", Label: "repos/demo-app", Tab: "w1", TabName: "demo-app/feat-osc", ID: "b1", Folder: filepath.Join(home, "worktrees", "demo-app", "feat-osc"), App: "claude", Status: rex.Working},
+				{Session: "s1", Label: "repos/demo-app", Tab: "w2", TabName: "demo-app/fix-bug", ID: "b2", Folder: filepath.Join(home, "worktrees", "demo-app", "fix-bug"), App: "codex", Status: rex.Idle},
+			},
+		},
+	}
+	out := captureStdout(t, func() {
+		if err := cli.Run(env, []string{"pick", "agents", "--json"}, func(string) rex.Backend { return rec }); err != nil {
+			t.Fatalf("rws pick agents --json failed: %v", err)
+		}
+	})
+	var items []struct {
+		Title    string `json:"title"`
+		Subtitle string `json:"subtitle"`
+	}
+	if err := json.Unmarshal([]byte(out), &items); err != nil {
+		t.Fatalf("invalid JSON %q: %v", out, err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("got %d items, want 2: %+v", len(items), items)
+	}
+	if items[0].Title != "demo-app/feat-osc" || !strings.Contains(items[0].Subtitle, "demo-app/feat-osc") {
+		t.Errorf("item 0 = %+v, want demo-app/feat-osc", items[0])
+	}
+	if items[1].Title != "demo-app/fix-bug" || !strings.Contains(items[1].Subtitle, "demo-app/fix-bug") {
+		t.Errorf("item 1 = %+v, want demo-app/fix-bug", items[1])
 	}
 }
 

@@ -25,6 +25,7 @@ type Pane struct {
 
 // Load reads dir/NAME.toml, or builtins[name] when there is no such file,
 // and fills its {placeholders} from vars, each word quoted for the shell.
+// Keys in vars include their braces (for example "{cmd}", "{agent}").
 func Load(dir, name string, builtins map[string]string, vars map[string][]string) ([]Pane, error) {
 	panes, err := readLayout(dir, name, builtins)
 	if err == nil {
@@ -67,7 +68,12 @@ func fillPanes(panes []Pane, vars map[string][]string) error {
 	for i := range panes {
 		p := &panes[i]
 		p.Run = strings.TrimSpace(fill.Replace(p.Run))
-		p.Split, p.Size = cmp.Or(p.Split, "right"), cmp.Or(p.Size, 50)
+		p.Split = cmp.Or(p.Split, "right")
+		if p.Size == 0 {
+			p.Size = 50
+		} else if p.Size < 1 || p.Size > 99 {
+			return fmt.Errorf("size %d must be between 1 and 99", p.Size)
+		}
 		if !slices.Contains([]string{"right", "left", "above", "below"}, p.Split) {
 			return fmt.Errorf("split %q is not right, left, above or below", p.Split)
 		}

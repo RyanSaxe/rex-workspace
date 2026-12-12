@@ -190,7 +190,7 @@ func (e Env) openRemotePlace(o remotePlaceOpts) error {
 		"{dir}":    {o.wtDir},
 		"{name}":   {filepath.Base(o.wtDir)},
 	}
-	if needsAgent(o.start) {
+	if o.spec.Command != "" {
 		vars["{agent}"] = agents.CommandForSpec(o.spec, o.start.flags)
 		vars["{prompt}"] = agents.PromptArgsForSpec(o.spec, o.start.prompt)
 	}

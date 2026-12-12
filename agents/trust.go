@@ -1,3 +1,4 @@
+// Workspace folder trust updates for Claude Code, Codex, and Antigravity configs.
 package agents
 
 import (
@@ -71,7 +72,7 @@ func trustInClaude(home, file, root string) error {
 
 func decodeObject(data json.RawMessage) (map[string]json.RawMessage, error) {
 	var o map[string]json.RawMessage
-	if len(data) > 0 {
+	if len(bytes.TrimSpace(data)) > 0 {
 		if err := json.Unmarshal(data, &o); err != nil {
 			return nil, err
 		}

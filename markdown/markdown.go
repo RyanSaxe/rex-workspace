@@ -33,7 +33,7 @@ type Options struct {
 	// code takes Catppuccin's.
 	Style    []byte
 	Terminal kitty.Terminal // where pictures are drawn, or one line of their description
-	// Fetch loads a picture's source, such as a URL or a path.
+	// Fetch loads a picture's source, such as a URL or a path, or is nil to keep only its alt text.
 	Fetch func(src string) (image.Image, error)
 	// Mermaid draws a diagram's source, or is nil to keep diagrams as text.
 	Mermaid func(src string, dark bool) (image.Image, error)
@@ -113,10 +113,12 @@ func (db *docBuilder) flush() {
 func (db *docBuilder) picture(alt, src string, load func() (image.Image, error)) {
 	db.flush()
 	p := part{alt: alt}
-	if img, err := load(); err == nil {
-		var data bytes.Buffer
-		if png.Encode(&data, img) == nil {
-			p.png, p.size = data.Bytes(), img.Bounds().Size()
+	if load != nil {
+		if img, err := load(); err == nil && img != nil {
+			var data bytes.Buffer
+			if png.Encode(&data, img) == nil {
+				p.png, p.size = data.Bytes(), img.Bounds().Size()
+			}
 		}
 	}
 	h := fnv.New32a()
@@ -135,9 +137,16 @@ func (db *docBuilder) endDiagram(line string) {
 	db.diagramLines = nil
 }
 
+func (db *docBuilder) fetchImage(src string) func() (image.Image, error) {
+	if db.o.Fetch == nil {
+		return nil
+	}
+	return func() (image.Image, error) { return db.o.Fetch(src) }
+}
+
 func (db *docBuilder) addImageLine(line string) bool {
 	if m := imageLine.FindStringSubmatch(line); m != nil {
-		db.picture(m[1], m[2], func() (image.Image, error) { return db.o.Fetch(m[2]) })
+		db.picture(m[1], m[2], db.fetchImage(m[2]))
 		return true
 	}
 	if m := imgTag.FindStringSubmatch(line); m != nil {
@@ -145,7 +154,7 @@ func (db *docBuilder) addImageLine(line string) bool {
 		if a := imgAlt.FindStringSubmatch(line); a != nil {
 			alt = a[1]
 		}
-		db.picture(alt, m[1], func() (image.Image, error) { return db.o.Fetch(m[1]) })
+		db.picture(alt, m[1], db.fetchImage(m[1]))
 		return true
 	}
 	return false

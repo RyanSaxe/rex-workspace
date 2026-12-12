@@ -59,3 +59,12 @@ func TestAWrappedListItemReadsAsOneLine(t *testing.T) {
 		t.Errorf("the item isn't one line, or the hard break is gone, in %q", out)
 	}
 }
+
+func TestLoadWithNilFetchKeepsImageAltText(t *testing.T) {
+	md := "![arch diagram](arch.png)\n\n<img src=\"shot.png\" alt=\"screenshot\">\n"
+	o := markdown.Options{Dark: true}
+	out := markdown.Load(md, o).Render(60, o)
+	if !strings.Contains(out, "arch diagram") || !strings.Contains(out, "screenshot") {
+		t.Errorf("nil Fetch output missing alt text:\n%s", out)
+	}
+}

@@ -18,10 +18,11 @@ import (
 // Spec defines how rex-workspace launches and passes an initial prompt to a
 // coding-agent CLI.
 type Spec struct {
-	Command      string   `toml:"command"`       // binary name or path; defaults to the agent's map key
-	Args         []string `toml:"args"`          // default CLI flags prepended before user flags
-	PromptFlag   string   `toml:"prompt_flag"`   // e.g. "--", "-i", "-p", or "" for bare positional
-	SettingsKind string   `toml:"settings_kind"` // "claude", "codex", "agy", or ""
+	Command         string   `toml:"command"`       // binary name or path; defaults to the agent's map key
+	Args            []string `toml:"args"`          // default CLI flags prepended before user flags
+	PromptFlag      string   `toml:"prompt_flag"`   // e.g. "--", "-i", "-p", or "" for bare positional
+	SettingsKind    string   `toml:"settings_kind"` // "claude", "codex", "agy", or ""
+	ClearPromptFlag bool     `toml:"-"`             // when true in an override, clears a built-in agent's PromptFlag
 }
 
 // Known lists the coding-agent CLIs with built-in presets.
@@ -52,7 +53,7 @@ func ResolveSpec(name string, overrides map[string]Spec) (Spec, bool) {
 		if len(v.Args) > 0 {
 			base.Args = v.Args
 		}
-		if v.PromptFlag != "" {
+		if v.PromptFlag != "" || v.ClearPromptFlag {
 			base.PromptFlag = v.PromptFlag
 		}
 		if v.SettingsKind != "" {

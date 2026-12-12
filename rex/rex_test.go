@@ -1,6 +1,7 @@
 package rex_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,5 +122,22 @@ esac`
 		if !strings.Contains(log, want) {
 			t.Errorf("rex calls missing %q:\n%s", want, log)
 		}
+	}
+}
+
+func TestIsNoClientError(t *testing.T) {
+	if rex.IsNoClientError(nil) {
+		t.Error("IsNoClientError(nil) = true")
+	}
+	for _, msg := range []string{
+		"rex: no app client is connected",
+		"rex: lua error: no client is targeted",
+	} {
+		if !rex.IsNoClientError(errors.New(msg)) {
+			t.Errorf("IsNoClientError(%q) = false, want true", msg)
+		}
+	}
+	if rex.IsNoClientError(errors.New("rex: connection refused")) {
+		t.Error("IsNoClientError(unrelated) = true")
 	}
 }
