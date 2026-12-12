@@ -133,7 +133,7 @@ func runOpen(env Env, rest []string, backend func(string) rex.Backend) error {
 	if err != nil {
 		return err
 	}
-	return env.openPlace(backend(p.vals["client"]), dir, startOpts{layout: p.vals["layout"], openAs: openAs, show: p.vals["client"] != ""}, true)
+	return env.openPlace(backend(p.vals["client"]), dir, startOpts{layout: p.vals["layout"], openAs: openAs, show: p.vals["client"] != ""})
 }
 
 func runTab(env Env, rest []string, backend func(string) rex.Backend) error {

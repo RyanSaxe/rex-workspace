@@ -306,7 +306,7 @@ func (e Env) goOpenAction(b rex.Backend, r popup.Row) tea.Cmd {
 	case goTabAgents:
 		return popup.Do(func() error { return b.Focus(*d.pane) }, popup.Quit)
 	default:
-		return popup.Do(func() error { return e.openPlace(b, d.dir, startOpts{show: true}, true) }, popup.Quit)
+		return popup.Do(func() error { return e.openPlace(b, d.dir, startOpts{show: true}) }, popup.Quit)
 	}
 }
 

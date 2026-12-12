@@ -77,20 +77,6 @@ EOF`
 	}
 }
 
-func TestDetectInside(t *testing.T) {
-	if !rex.Detect(func(k string) string {
-		if k == "REX_BLOCK" {
-			return "block:abc"
-		}
-		return ""
-	}, "").Inside() {
-		t.Error("Inside() = false with REX_BLOCK set, want true")
-	}
-	if rex.Detect(func(string) string { return "" }, "").Inside() {
-		t.Error("Inside() = true without REX_BLOCK, want false")
-	}
-}
-
 // On Rex 0.1.0-preview.23 and later, new terminals set REX_BLOCK without
 // REX_SESSION. Current resolves the session from the block, and viewers passes
 // the block ID to -s rather than an empty string.

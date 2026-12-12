@@ -25,7 +25,6 @@ type madePlace struct {
 }
 
 func (r *recorder) Snapshot() (rex.Snapshot, error) { return r.snapshot, nil }
-func (r *recorder) Inside() bool                    { return true }
 func (r *recorder) Create(label, dir string, panes []layout.Pane) (rex.Place, error) {
 	r.made = append(r.made, madePlace{label: label, dir: dir, panes: panes})
 	return rex.Place{Label: label, Session: "s:" + label, Whole: true}, nil

@@ -5,7 +5,6 @@ package cli
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -51,16 +50,16 @@ func (e Env) resolveAgentSpec(c Config, override string) (agents.Spec, error) {
 	return spec, nil
 }
 
-func (e Env) openPlace(b rex.Backend, dir string, s startOpts, needsPlace bool) error {
+func (e Env) openPlace(b rex.Backend, dir string, s startOpts) error {
 	snap, err := b.Snapshot()
 	if err != nil {
 		return err
 	}
-	place, found, err := e.findOrCreatePlace(b, snap, dir, s, needsPlace)
+	place, err := e.findOrCreatePlace(b, snap, dir, s)
 	if err != nil {
 		return err
 	}
-	if !found || (!e.Interactive && !s.show) {
+	if !e.Interactive && !s.show {
 		fmt.Println(dir)
 		return nil
 	}
@@ -74,18 +73,11 @@ func (e Env) openPlace(b rex.Backend, dir string, s startOpts, needsPlace bool) 
 	return nil
 }
 
-func (e Env) findOrCreatePlace(b rex.Backend, snap rex.Snapshot, dir string, s startOpts, needsPlace bool) (rex.Place, bool, error) {
+func (e Env) findOrCreatePlace(b rex.Backend, snap rex.Snapshot, dir string, s startOpts) (rex.Place, error) {
 	if place, found := snap.Find(worktree.LabelFor(dir, e.Home)); found {
-		return place, true, nil
+		return place, nil
 	}
-	if !b.Inside() {
-		if needsPlace {
-			return rex.Place{}, false, errors.New("no Rex terminal detected: run inside Rex")
-		}
-		return rex.Place{}, false, nil
-	}
-	place, err := e.createPlace(b, snap, dir, s)
-	return place, err == nil, err
+	return e.createPlace(b, snap, dir, s)
 }
 
 func (e Env) createPlace(b rex.Backend, snap rex.Snapshot, dir string, s startOpts) (rex.Place, error) {
@@ -155,9 +147,6 @@ func (e Env) makeWorktreeTab(b rex.Backend, snap rex.Snapshot, dir, label string
 }
 
 func (e Env) runInTab(b rex.Backend, dir string, command []string) error {
-	if !b.Inside() {
-		return errors.New("no Rex terminal detected: run inside Rex")
-	}
 	snap, err := b.Snapshot()
 	if err != nil {
 		return err
@@ -182,9 +171,6 @@ func (e Env) runInTab(b rex.Backend, dir string, command []string) error {
 }
 
 func (e Env) openFile(b rex.Backend, cfg Config, dir, path string) error {
-	if !b.Inside() {
-		return errors.New("no Rex terminal detected: run inside Rex")
-	}
 	vars := map[string][]string{
 		"{editor}": {e.editor(cfg)},
 		"{file}":   {path},
@@ -257,7 +243,7 @@ func (e Env) newWorktree(b rex.Backend, from, name, base string, s startOpts) er
 	if err := e.createAndPrepareWorktree(from, main, dir, name, base); err != nil {
 		return err
 	}
-	return e.openPlace(b, dir, s, false)
+	return e.openPlace(b, dir, s)
 }
 
 func (e Env) createAndPrepareWorktree(from, main, dir, name, base string) error {
@@ -288,7 +274,7 @@ func (e Env) pullRequest(b rex.Backend, from, number string, s startOpts) error 
 	branch, url, _ := strings.Cut(view, " ")
 	s.pr = strings.Replace(strings.TrimPrefix(url, "https://github.com/"), "/pull/", "/pr/", 1)
 	if dir := worktree.CheckedOut(main, branch); dir != "" {
-		return e.openPlace(b, dir, s, false)
+		return e.openPlace(b, dir, s)
 	}
 	dir := filepath.Join(e.worktreeRoot(c), filepath.Base(main), "pr-"+number)
 	if _, err := worktree.Git(main, "worktree", "add", "--detach", dir); err != nil {
@@ -305,7 +291,7 @@ func (e Env) pullRequest(b rex.Backend, from, number string, s startOpts) error 
 	if err := trustWorktreeDir(e.Home, dir); err != nil {
 		return err
 	}
-	return e.openPlace(b, dir, s, false)
+	return e.openPlace(b, dir, s)
 }
 
 func (e Env) removeWorktree(b rex.Backend, name string, force bool) error {

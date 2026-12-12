@@ -345,8 +345,6 @@ func (r Rex) Capture(p Pane) (string, error) {
 	return r.rex("capture", "-s", p.Session, "-b", p.ID, "--format", "vt", "--trim")
 }
 
-func (r Rex) Inside() bool { return r.block != "" || r.session != "" || r.Host != "" }
-
 func (r Rex) Current() (string, error) {
 	if r.session != "" {
 		return r.session, nil

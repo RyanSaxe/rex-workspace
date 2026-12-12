@@ -162,9 +162,7 @@ type Backend interface {
 	Tab(p Place, dir string, args ...string) (Place, error)                  // a new tab of the place running args, which closes when they exit, as a place to Show
 	Kill(p Place) error                                                      // closes the place's tabs, or its session when it is Whole
 	Capture(p Pane) (string, error)                                          // the pane's text, with its colors
-	// Inside says whether the program runs in one of this multiplexer's panes.
-	Inside() bool
-	Current() (string, error) // the id of the session the program runs in, popups included
+	Current() (string, error)                                                // the id of the session the program runs in, popups included
 	// Images is what the terminal showing the program can do with images.
 	Images() kitty.Terminal
 	// Follow calls changed at the start and whenever an agent may have
@@ -172,8 +170,7 @@ type Backend interface {
 	Follow(changed func())
 }
 
-// Detect returns the Rex backend for the current environment. Outside Rex,
-// Inside reports false, so lists still read sessions while callers create none.
+// Detect returns the Rex backend for the current environment.
 // client is the Rex app to switch, when the caller knows it.
 func Detect(getenv func(string) string, client string) Backend {
 	return Rex{Client: client, session: getenv("REX_SESSION"), block: getenv("REX_BLOCK"), term: getenv("TERM_PROGRAM")}

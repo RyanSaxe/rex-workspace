@@ -21,7 +21,6 @@ type stubBackend struct {
 func (s *stubBackend) Snapshot() (rex.Snapshot, error) { return s.snap, nil }
 
 func (s *stubBackend) Capture(rex.Pane) (string, error) { return s.capture, nil }
-func (s *stubBackend) Inside() bool                     { return true }
 func (s *stubBackend) Create(string, string, []layout.Pane) (rex.Place, error) {
 	return rex.Place{}, nil
 }
