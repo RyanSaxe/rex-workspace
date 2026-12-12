@@ -39,7 +39,8 @@ What `rws` does on the remote host:
    - `none`: skips file transfer.
 4. **Opens a Rex place** on the remote host running your layout and agent (as a
    named tab inside the project's session when `open_as = "tab"`, or as its own
-   session when `open_as = "session"`).
+   session when `open_as = "session"`), and prints `<host>:<remote-path>` to
+   stdout on success.
 
 Unlike local `rws new`, remote provisioning does not edit agent trust files on
 the remote host.

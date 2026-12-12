@@ -439,3 +439,172 @@ func TestInvalidConfigFailsInListAndPickJSON(t *testing.T) {
 		}
 	}
 }
+
+func mustWriteFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStrictConfigRejectsUnknownKeysAndInvalidLayout(t *testing.T) {
+	home := t.TempDir()
+	cfgDir := filepath.Join(home, ".config", "rws")
+	env := cli.Env{Home: home, ConfigDir: cfgDir, LayoutsDir: filepath.Join(cfgDir, "layouts"), Worktrees: filepath.Join(home, "worktrees")}
+
+	mustWriteFile(t, filepath.Join(cfgDir, "config.toml"), "open_as = \"tab\"\nunknown_setting = true\n")
+	if err := cli.Run(env, []string{"ls"}, func(string) rex.Backend { return &recorder{} }); err == nil || !strings.Contains(err.Error(), "unknown_setting") {
+		t.Errorf("unknown config key err = %v, want error naming unknown_setting", err)
+	}
+
+	mustWriteFile(t, filepath.Join(cfgDir, "config.toml"), "layout = \"missing\"\n")
+	if err := cli.Run(env, []string{"ls"}, func(string) rex.Backend { return &recorder{} }); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Errorf("invalid config layout err = %v, want error naming missing", err)
+	}
+}
+
+func TestConfigDefaultLayoutAndUnknownPlaceholderValidation(t *testing.T) {
+	home := t.TempDir()
+	cfgDir := filepath.Join(home, ".config", "rws")
+	layoutsDir := filepath.Join(cfgDir, "layouts")
+	mustWriteFile(t, filepath.Join(layoutsDir, "dev.toml"), "[[pane]]\nrun = \"echo {name}\"\nfocus = true\n")
+	mustWriteFile(t, filepath.Join(layoutsDir, "badvar.toml"), "[[pane]]\nrun = \"echo {branch}\"\n")
+	mustWriteFile(t, filepath.Join(cfgDir, "config.toml"), "layout = \"dev\"\nopen_as = \"session\"\n")
+
+	repo := t.TempDir()
+	initRepo(t, repo)
+	t.Chdir(repo)
+	env := cli.Env{Home: home, ConfigDir: cfgDir, LayoutsDir: layoutsDir, Worktrees: filepath.Join(home, "worktrees")}
+	rec := &recorder{}
+
+	if err := cli.Run(env, []string{"new", "feat-layout"}, func(string) rex.Backend { return rec }); err != nil {
+		t.Fatalf("rws new with default config layout failed: %v", err)
+	}
+	if len(rec.made) != 1 || rec.made[0].panes[0].Run != "echo feat-layout" {
+		t.Errorf("made = %+v, want pane running 'echo feat-layout'", rec.made)
+	}
+
+	if err := cli.Run(env, []string{"new", "bad-wt", "--layout", "badvar"}, func(string) rex.Backend { return rec }); err == nil || !strings.Contains(err.Error(), "unknown placeholder {branch}") {
+		t.Errorf("bad placeholder err = %v, want 'unknown placeholder {branch}'", err)
+	}
+	if _, err := os.Stat(filepath.Join(env.Worktrees, filepath.Base(repo), "bad-wt")); err == nil {
+		t.Errorf("worktree directory created despite unknown placeholder")
+	}
+}
+
+func TestSubcommandHelp(t *testing.T) {
+	home := t.TempDir()
+	env := cli.Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
+	for _, args := range [][]string{{"new", "--help"}, {"new", "-h"}, {"help", "new"}} {
+		out := captureStdout(t, func() {
+			if err := cli.Run(env, args, func(string) rex.Backend { return &recorder{} }); err != nil {
+				t.Fatalf("rws %v failed: %v", args, err)
+			}
+		})
+		if !strings.Contains(out, "rws new -") || !strings.Contains(out, "--sync MODE") || !strings.Contains(out, "Examples:") {
+			t.Errorf("rws %v output unexpected:\n%s", args, out)
+		}
+	}
+}
+
+func TestVersionAndPRValidation(t *testing.T) {
+	home := t.TempDir()
+	env := cli.Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
+	orig := cli.Version
+	cli.Version = "1.2.3"
+	t.Cleanup(func() { cli.Version = orig })
+
+	for _, args := range [][]string{{"version"}, {"--version"}} {
+		out := captureStdout(t, func() {
+			if err := cli.Run(env, args, func(string) rex.Backend { return &recorder{} }); err != nil {
+				t.Fatalf("rws %v failed: %v", args, err)
+			}
+		})
+		if strings.TrimSpace(out) != "rws 1.2.3" {
+			t.Errorf("rws %v = %q, want %q", args, out, "rws 1.2.3\n")
+		}
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	for _, bad := range []string{"abc", "0", "-5", "#12", "+12", "012"} {
+		err := cli.Run(env, []string{"pr", bad}, func(string) rex.Backend { return &recorder{} })
+		if err == nil || !strings.Contains(err.Error(), "positive integer") {
+			t.Errorf("rws pr %q = %v, want positive integer error", bad, err)
+		}
+	}
+}
+
+func TestRemoteNewPrintsHostAndPath(t *testing.T) {
+	home := t.TempDir()
+	cfgDir := filepath.Join(home, ".config", "rws")
+	layoutsDir := filepath.Join(cfgDir, "layouts")
+	if err := os.MkdirAll(layoutsDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(layoutsDir, "shell.toml"), []byte("[[pane]]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("open_as = \"session\"\nlayout = \"shell\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	initRepo(t, repo)
+	if _, err := worktree.Git(repo, "remote", "add", "origin", repo); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	remoteHome := t.TempDir()
+	bin := t.TempDir()
+	captureOut := filepath.Join(bin, "capture")
+	rexShim := `#!/bin/sh
+if [ "$1" = "--autostart=false" ]; then shift; fi
+if [ "$1" = "-S" ]; then shift 2; fi
+case "$1" in
+new)
+  name="$2"
+  case "$name" in
+  _rws_exec_*)
+    while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
+    shift
+    HOME=` + remoteHome + ` "$@" > ` + captureOut + ` 2>&1 || true
+    printf '{"session_id":"session:exec-1","initial_windows":[{"window_id":"window:1","block_ids":["block:exec-1"]}]}'
+    ;;
+  *)
+    printf '{"session_id":"session:wt-1","initial_windows":[{"window_id":"window:1","block_ids":["block:wt-1"]}]}'
+    ;;
+  esac
+  ;;
+wait)
+  printf '{"exit_code":0}\n'
+  ;;
+capture)
+  cat ` + captureOut + `
+  ;;
+do)
+  cat >/dev/null
+  printf '{"sessions":[],"panes":[]}\n'
+  ;;
+send|send-key|kill)
+  exit 0
+  ;;
+esac`
+	if err := os.WriteFile(filepath.Join(bin, "rex"), []byte(rexShim), 0o700); err != nil { //nolint:gosec // test writes executable rex shim in temp PATH
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+
+	env := cli.Env{Home: home, ConfigDir: cfgDir, LayoutsDir: layoutsDir, Worktrees: filepath.Join(home, "worktrees")}
+	stdout := captureStdout(t, func() {
+		if err := cli.Run(env, []string{"new", "gpu-run", "--host", "gpu", "--sync", "none"}, func(string) rex.Backend { return &recorder{} }); err != nil {
+			t.Fatalf("rws new --host gpu failed: %v", err)
+		}
+	})
+	want := "gpu:" + filepath.Join(remoteHome, "worktrees", filepath.Base(repo), "gpu-run")
+	if strings.TrimSpace(stdout) != want {
+		t.Errorf("remote rws new stdout = %q, want %q", strings.TrimSpace(stdout), want)
+	}
+}

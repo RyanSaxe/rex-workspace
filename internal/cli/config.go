@@ -12,11 +12,13 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/RyanSaxe/rex-workspace/agents"
+	"github.com/RyanSaxe/rex-workspace/layout"
 )
 
 // Config holds user defaults loaded from ~/.config/rws/config.toml.
 type Config struct {
 	Agent        string                 `toml:"agent"`
+	Layout       string                 `toml:"layout"`
 	OpenAs       string                 `toml:"open_as"`
 	WorktreeRoot string                 `toml:"worktree_root"`
 	Editor       string                 `toml:"editor"`
@@ -62,6 +64,13 @@ func (e Env) loadConfig() (Config, error) {
 		}
 		return c, nil
 	}
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		keys := make([]string, len(undecoded))
+		for i, k := range undecoded {
+			keys[i] = k.String()
+		}
+		return c, fmt.Errorf("%s has unknown key(s): %s", path, strings.Join(keys, ", "))
+	}
 	for k, spec := range c.Agents {
 		spec.Command = expandHome(e.Home, spec.Command)
 		if spec.PromptFlag == "" && md.IsDefined("agents", k, "prompt_flag") {
@@ -69,15 +78,37 @@ func (e Env) loadConfig() (Config, error) {
 		}
 		c.Agents[k] = spec
 	}
+	if err := e.validateConfig(path, c); err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+func (e Env) validateConfig(path string, c Config) error {
 	if c.Agent != "" {
 		if _, ok := agents.ResolveSpec(c.Agent, c.Agents); !ok {
-			return c, fmt.Errorf("%s names unknown agent %q (available: %s)", path, c.Agent, strings.Join(agents.AvailableNames(c.Agents), ", "))
+			return fmt.Errorf("%s names unknown agent %q (available: %s)", path, c.Agent, strings.Join(agents.AvailableNames(c.Agents), ", "))
 		}
 	}
 	if c.OpenAs != "tab" && c.OpenAs != "session" {
-		return c, fmt.Errorf("%s sets open_as=%q, want tab or session", path, c.OpenAs)
+		return fmt.Errorf("%s sets open_as=%q, want tab or session", path, c.OpenAs)
 	}
-	return c, nil
+	if c.Layout != "" {
+		if _, err := layout.Load(e.LayoutsDir, c.Layout, builtinLayouts, knownLayoutVars); err != nil {
+			return fmt.Errorf("%s sets invalid layout %q: %w", path, c.Layout, err)
+		}
+	}
+	return nil
+}
+
+var knownLayoutVars = map[string][]string{
+	"{agent}":  nil,
+	"{prompt}": nil,
+	"{editor}": nil,
+	"{pr}":     nil,
+	"{file}":   nil,
+	"{dir}":    nil,
+	"{name}":   nil,
 }
 
 func (e Env) worktreeRoot(c Config) string {

@@ -3,6 +3,8 @@
 `rws` reads `~/.config/rws/config.toml` (or `$RWS_CONFIG_DIR/config.toml`,
 falling back to `$XDG_CONFIG_HOME/rws/config.toml`). Every setting is optional
 except `agent` when starting an agent layout without passing `--agent`.
+`config.toml` is strictly validated: unknown keys fail with an error rather
+than being silently ignored.
 
 ## Full `config.toml` example
 
@@ -10,6 +12,9 @@ except `agent` when starting an agent layout without passing `--agent`.
 # Default coding agent for `rws new`, `rws pr`, and `rws open` (agent layout).
 # Built-in names: claude, codex, agy, pi, copilot.
 agent = "claude"
+
+# Default pane layout for `rws new`, `rws pr`, and `rws open` (default: "agent").
+layout = "agent"
 
 # Where worktrees open: "tab" (named tab in the project's Rex session) or "session".
 open_as = "tab"
@@ -90,6 +95,23 @@ Built-in presets:
 
 Once defined, pass `--agent aider` or set `agent = "aider"` in `config.toml`.
 
+### Reporting status from a custom agent (OSC 7501)
+
+`rws agents` and label-targeted `rws send --wait-idle` discover panes that emit
+Rex OSC 7501 `program_status` sequences (`working`, `idle`, `done`, `blocked`,
+`error`, or `clear`). If your custom agent does not emit OSC 7501 natively,
+point `[agents.<name>].command` at a small POSIX wrapper script:
+
+```sh
+#!/bin/sh
+printf '\033]7501;state=working:app=mybot\033\\'
+if mybot-cli "$@"; then
+  printf '\033]7501;state=done:app=mybot\033\\'
+else
+  printf '\033]7501;state=error:app=mybot\033\\'
+fi
+```
+
 ## Custom pane layouts
 
 `rws` ships two built-in layouts:
@@ -128,9 +150,11 @@ Each `[[pane]]` after the first splits the pane before it:
 
 Available template variables (each word is shell-quoted automatically):
 `{agent}`, `{prompt}`, `{editor}`, `{pr}`, `{file}`, `{dir}`, `{name}` (leading
-`~/` in `editor` is expanded automatically).
+`~/` in `editor` is expanded automatically). Unknown `{placeholder}` tokens fail
+fast with an error; shell variables (`${HOME}`), brace expansion (`{a,b}`), and
+commands like `awk '{print $1}'` are left untouched.
 
-Select a custom layout with `--layout <name>`. `{agent}` and `{prompt}` are
-populated automatically whenever any pane in the selected layout references
-`{agent}` or `{prompt}` (or when `--agent` or `--prompt` is passed on the
-command line).
+Set `layout = "<name>"` in `config.toml` to change the default layout, or pass
+`--layout <name>` on the command line. `{agent}` and `{prompt}` are populated
+automatically whenever any pane in the selected layout references `{agent}` or
+`{prompt}` (or when `--agent` or `--prompt` is passed on the command line).

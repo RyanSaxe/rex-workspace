@@ -1,4 +1,4 @@
-// CLI command routing and flag parsing for rws.
+// CLI command routing, flag parsing, and version resolution for rws.
 package cli
 
 import (
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,19 @@ import (
 	"github.com/RyanSaxe/rex-workspace/worktree"
 	"github.com/mattn/go-isatty"
 )
+
+// Version is overridden at build time via ldflags (default "dev").
+var Version = "dev"
+
+func resolvedVersion() string {
+	if Version != "" && Version != "dev" {
+		return Version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
 
 // Main executes rws with argv (excluding argv[0]).
 func Main(args []string) error {
@@ -28,13 +42,25 @@ func Main(args []string) error {
 
 // Run executes an rws command using the supplied Env and backend factory.
 func Run(env Env, args []string, backend func(client string) rex.Backend) error {
-	if len(args) == 0 || slices.Contains([]string{"-h", "--help", "help"}, args[0]) {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Print(usageText)
+		return nil
+	}
+	if args[0] == "help" {
+		if len(args) > 1 {
+			fmt.Print(helpFor(args[1]))
+			return nil
+		}
+		fmt.Print(usageText)
+		return nil
+	}
+	if args[0] == "--version" {
+		fmt.Printf("rws %s\n", resolvedVersion())
 		return nil
 	}
 	cmd, rest := args[0], args[1:]
 	if wantsHelp(cmd, rest) {
-		fmt.Print(usageText)
+		fmt.Print(helpFor(cmd))
 		return nil
 	}
 	return dispatch(env, cmd, rest, backend)
@@ -136,6 +162,10 @@ var commandHandlers = map[string]cmdHandler{
 	"agent":  func(env Env, _ []string, _ func(string) rex.Backend) error { return env.printAgent() },
 	"pick":   runPickCmd,
 	"init":   func(env Env, rest []string, _ func(string) rex.Backend) error { return runInitCmd(env, rest) },
+	"version": func(_ Env, _ []string, _ func(string) rex.Backend) error {
+		fmt.Printf("rws %s\n", resolvedVersion())
+		return nil
+	},
 }
 
 func dispatch(env Env, cmd string, rest []string, backend func(string) rex.Backend) error {
@@ -350,20 +380,3 @@ func runInitCmd(env Env, rest []string) error {
 	}
 	return env.runInit(p.bools["skill"])
 }
-
-const usageText = `rws - Rex workspace manager for local and remote worktrees, coding agents and popups.
-
-Usage:
-  rws open DIR [--layout NAME] [--tab | --session] [--client ID]
-  rws tab DIR -- COMMAND [ARGS...]
-  rws new NAME [--host LABEL] [--sync none|ignored|dirty] [--agent CLI] [--prompt TEXT] [--base REF] [--layout NAME] [--tab | --session] [-- FLAGS...]
-  rws pr NUMBER [--agent CLI] [--prompt TEXT] [--layout NAME] [--tab | --session] [-- FLAGS...]
-  rws ls [--host LABEL | --all] [--json]
-  rws rm NAME [--host LABEL] [--force]
-  rws gc --host LABEL
-  rws agents [--host LABEL | --all] [--json]
-  rws send TARGET TEXT [--wait-idle] [--timeout 5m]
-  rws agent
-  rws pick go|worktrees|sessions|agents|files|keys [--json] [--client ID]
-  rws init [--skill]
-`

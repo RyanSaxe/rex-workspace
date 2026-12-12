@@ -13,6 +13,7 @@ import (
 
 const starterConfig = `# rws configuration (see docs/guides/configuration.md)
 # agent = "claude"
+# layout = "agent"
 open_as = "tab"
 # worktree_root = "~/worktrees"
 # editor = "nvim"

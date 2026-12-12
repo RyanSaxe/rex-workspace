@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/RyanSaxe/rex-workspace/layout"
@@ -97,5 +98,38 @@ func TestLoadValidatesPaneSize(t *testing.T) {
 	}
 	if panes[0].Size != 1 || panes[1].Size != 99 || panes[2].Size != 50 {
 		t.Errorf("sizes = [%d %d %d], want [1 99 50]", panes[0].Size, panes[1].Size, panes[2].Size)
+	}
+}
+
+func TestLoadRejectsUnknownPlaceholderButAllowsShellBraces(t *testing.T) {
+	dir := t.TempDir()
+	vars := map[string][]string{
+		"{agent}":  {"claude"},
+		"{prompt}": {"support {branch} in templates"},
+		"{dir}":    {"/tmp/repo"},
+	}
+
+	okLayout := "[[pane]]\nrun = \"{agent} {prompt}\"\n\n[[pane]]\nrun = \"echo ${HOME} {a,b} && awk '{print $1}' {dir}\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "shell.toml"), []byte(okLayout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	panes, err := layout.Load(dir, "shell", nil, vars)
+	if err != nil {
+		t.Fatalf("shell layout unexpectedly failed: %v", err)
+	}
+	if !strings.Contains(panes[0].Run, "support {branch} in templates") {
+		t.Errorf("prompt placeholder value altered: %q", panes[0].Run)
+	}
+	if !strings.Contains(panes[1].Run, "${HOME} {a,b}") || !strings.Contains(panes[1].Run, "awk '{print $1}'") {
+		t.Errorf("shell braces altered: %q", panes[1].Run)
+	}
+
+	badLayout := "[[pane]]\nrun = \"echo {branch}\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "dev.toml"), []byte(badLayout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = layout.Load(dir, "dev", nil, vars)
+	if err == nil || !strings.Contains(err.Error(), "layout dev: unknown placeholder {branch}") {
+		t.Errorf("dev layout err = %v, want 'layout dev: unknown placeholder {branch}'", err)
 	}
 }

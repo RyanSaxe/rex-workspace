@@ -187,6 +187,8 @@ func (e Env) openRemotePlace(o remotePlaceOpts) error {
 	}
 	vars := map[string][]string{
 		"{editor}": {e.editor(o.cfg)},
+		"{pr}":     nil,
+		"{file}":   nil,
 		"{dir}":    {o.wtDir},
 		"{name}":   {filepath.Base(o.wtDir)},
 	}
@@ -194,26 +196,33 @@ func (e Env) openRemotePlace(o remotePlaceOpts) error {
 		vars["{agent}"] = agents.CommandForSpec(o.spec, o.start.flags)
 		vars["{prompt}"] = agents.PromptArgsForSpec(o.spec, o.start.prompt)
 	}
-	panes, err := layout.Load(e.LayoutsDir, cmp.Or(o.start.layout, "agent"), builtinLayouts, vars)
+	panes, err := layout.Load(e.LayoutsDir, cmp.Or(o.start.layout, o.cfg.Layout, "agent"), builtinLayouts, vars)
 	if err != nil {
 		return err
 	}
 	label := rex.Label(o.wtDir, o.remoteHome)
-	openAs := cmp.Or(o.start.openAs, o.cfg.OpenAs)
-	if openAs == "tab" {
-		projectLabel := filepath.Base(o.cacheDir)
-		session, ok := snap.Session(projectLabel)
-		if !ok {
-			project, createErr := o.remote.Create(projectLabel, o.cacheDir, []layout.Pane{{}})
-			if createErr != nil {
-				return createErr
-			}
-			session = project.Session
-		}
-		_, err = o.remote.CreateTab(session, label, o.wtDir, panes)
+	if err := createRemotePlace(o, snap, label, panes); err != nil {
 		return err
 	}
-	_, err = o.remote.Create(label, o.wtDir, panes)
+	fmt.Printf("%s:%s\n", o.remote.Host, o.wtDir)
+	return nil
+}
+
+func createRemotePlace(o remotePlaceOpts, snap rex.Snapshot, label string, panes []layout.Pane) error {
+	if cmp.Or(o.start.openAs, o.cfg.OpenAs) != "tab" {
+		_, err := o.remote.Create(label, o.wtDir, panes)
+		return err
+	}
+	projectLabel := filepath.Base(o.cacheDir)
+	session, ok := snap.Session(projectLabel)
+	if !ok {
+		project, err := o.remote.Create(projectLabel, o.cacheDir, []layout.Pane{{}})
+		if err != nil {
+			return err
+		}
+		session = project.Session
+	}
+	_, err := o.remote.CreateTab(session, label, o.wtDir, panes)
 	return err
 }
 

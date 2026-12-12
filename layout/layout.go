@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -59,6 +60,21 @@ func readLayout(dir, name string, builtins map[string]string) ([]Pane, error) {
 	return l.Pane, nil
 }
 
+var placeholderPattern = regexp.MustCompile(`\{[a-zA-Z_][a-zA-Z0-9_]*\}`)
+
+func checkPlaceholders(run string, vars map[string][]string) error {
+	for _, loc := range placeholderPattern.FindAllStringIndex(run, -1) {
+		if loc[0] > 0 && run[loc[0]-1] == '$' {
+			continue
+		}
+		tok := run[loc[0]:loc[1]]
+		if _, ok := vars[tok]; !ok {
+			return fmt.Errorf("unknown placeholder %s", tok)
+		}
+	}
+	return nil
+}
+
 func fillPanes(panes []Pane, vars map[string][]string) error {
 	var pairs []string
 	for k, words := range vars {
@@ -67,7 +83,13 @@ func fillPanes(panes []Pane, vars map[string][]string) error {
 	fill := strings.NewReplacer(pairs...)
 	for i := range panes {
 		p := &panes[i]
-		p.Run = strings.TrimSpace(fill.Replace(p.Run))
+		if vars != nil {
+			if err := checkPlaceholders(p.Run, vars); err != nil {
+				return err
+			}
+			p.Run = fill.Replace(p.Run)
+		}
+		p.Run = strings.TrimSpace(p.Run)
 		p.Split = cmp.Or(p.Split, "right")
 		if p.Size == 0 {
 			p.Size = 50

@@ -19,14 +19,20 @@ environment variables, and the `lua/rws.lua` Rex module.
 | `rws agent` | Print the configured agent's command, model, and effort level. |
 | `rws pick go\|worktrees\|sessions\|agents\|files\|keys [--json] [--client ID]` | Open a fuzzy popup, or print Rex command-palette JSON (`--json` supports `go`, `worktrees`, and `agents`). |
 | `rws init [--skill]` | Write `~/.config/rex/rws.lua`, starter `~/.config/rws/config.toml` (if missing), and optionally `~/.agents/skills/rws/SKILL.md`. |
+| `rws version` / `rws --version` | Print the `rws` build version. |
+
+Run `rws <command> --help` (or `rws help <command>`) for command-specific flags
+and examples.
 
 ### Command behavior notes
 
-- **Non-TTY background mode:** When stdout is not a TTY (for example when
-  invoked by a coding agent), `rws open`, `rws new`, `rws pr`, and `rws tab`
-  create the tab or session in the background without switching the user's
-  active Rex view (`rws open`, `rws new`, and `rws pr` print the directory path
-  to stdout). Passing `--client ID` to `rws open` always focuses that client.
+- **Non-TTY background mode and stdout:** When stdout is not a TTY (for example
+  when invoked by a coding agent), `rws open`, `rws new`, `rws pr`, and
+  `rws tab` create the tab or session in the background without switching the
+  user's active Rex view (`rws open`, `rws new`, and `rws pr` print the
+  directory path to stdout). Remote `rws new --host <label>` prints
+  `<host>:<remote-path>` to stdout on success. Passing `--client ID` to
+  `rws open` always focuses that client.
 - **Worktree naming:** `NAME` in `rws new` must be a single path segment (no `/`
   or spaces). `rws rm` accepts either `NAME` (preferring the current repo when
   multiple projects share a name) or `PROJECT/NAME`.
@@ -37,8 +43,9 @@ environment variables, and the `lua/rws.lua` Rex module.
   `gh`.
 - **Extra agent flags:** Pass agent-specific flags after `--` in `rws new` or
   `rws pr` (for example `rws new fix-auth -- --effort high`).
-- **PR template variable:** `rws pr` sets `{pr}` to `<owner>/<repo>/pr/<NUMBER>`
-  for custom layouts.
+- **PR number and template variable:** `rws pr` validates that `NUMBER` is a
+  positive integer before invoking `gh`, and sets `{pr}` to
+  `<owner>/<repo>/pr/<NUMBER>` for custom layouts.
 - **`rws send` targeting:** `host:label` and `host:session_id/block:id` query
   only `host` (use `local:` to restrict to the local server). Omitting a host
   prefix queries local and all configured Rex hosts. Label matching targets
@@ -154,6 +161,8 @@ rws.setup({
   -- Floating popup bounds: { x, y, width, height } as fractions of the window.
   bounds = { 0.08, 0.08, 0.84, 0.84 },
   -- Optional keybindings; omitted, empty, or false entries are not bound.
+  -- Valid targets: go, worktrees, sessions, agents, files, keys, rws_go, rws_agents.
+  -- Unknown target names raise an error at setup time.
   keybinds = {
     go = "alt+o",
     worktrees = "alt+w",
@@ -169,9 +178,20 @@ rws.setup({
 is passed:
 
 - `rws_pick`: opens a floating `rws pick` popup (takes `args.name`: `"go"`,
-  `"worktrees"`, `"sessions"`, `"agents"`, `"files"`, or `"keys"`).
+  `"worktrees"`, `"sessions"`, `"agents"`, `"files"`, or `"keys"`). Pressing
+  the same popup's keybind while it is focused closes it instead of reopening.
 - `rws_go`: opens Rex's native command palette populated by `rws pick go --json`
   and runs `rws open` on the chosen folder or worktree.
 - `rws_agents`: opens Rex's native command palette populated by
   `rws pick agents --json` and focuses the chosen agent pane.
 - `close_float`: closes the active floating layer.
+
+Exported helper functions on `require("rws")` for custom `init.lua` actions:
+
+- `rws.open_float(label, command, cwd, bounds)`: opens `command` in a floating
+  Rex layer that closes on exit (default `bounds = { 0.08, 0.08, 0.84, 0.84 }`).
+  If the focused floating layer already has `label`, closes it instead.
+- `rws.float_of(block_id)`: returns `layer_id, label` for the floating layer
+  holding `block_id`, or `nil, ""` when not in a float.
+- `rws.pick_json(binary, name)`: runs `<binary> pick <name> --json` and returns
+  the decoded palette item table.

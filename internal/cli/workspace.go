@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -98,7 +99,7 @@ func (e Env) createPlace(b rex.Backend, snap rex.Snapshot, dir string, s startOp
 		}
 		return []string{v}
 	}
-	layoutName := cmp.Or(s.layout, "agent")
+	layoutName := cmp.Or(s.layout, c.Layout, "agent")
 	rawPanes, err := layout.Load(e.LayoutsDir, layoutName, builtinLayouts, nil)
 	if err != nil {
 		return rex.Place{}, err
@@ -216,8 +217,12 @@ func (e Env) openFile(b rex.Backend, cfg Config, dir, path string) error {
 }
 
 func (e Env) validateStartOpts(c Config, s startOpts) (agents.Spec, error) {
-	panes, err := layout.Load(e.LayoutsDir, cmp.Or(s.layout, "agent"), builtinLayouts, nil)
+	layoutName := cmp.Or(s.layout, c.Layout, "agent")
+	panes, err := layout.Load(e.LayoutsDir, layoutName, builtinLayouts, nil)
 	if err != nil {
+		return agents.Spec{}, err
+	}
+	if _, err := layout.Load(e.LayoutsDir, layoutName, builtinLayouts, knownLayoutVars); err != nil {
 		return agents.Spec{}, err
 	}
 	var spec agents.Spec
@@ -269,7 +274,18 @@ func (e Env) createAndPrepareWorktree(from, main, dir, name, base string) error 
 	return trustWorktreeDir(e.Home, dir)
 }
 
+func validatePRNumber(number string) error {
+	n, err := strconv.Atoi(number)
+	if err != nil || n <= 0 || strconv.Itoa(n) != number {
+		return fmt.Errorf("invalid PR number %q: must be a positive integer", number)
+	}
+	return nil
+}
+
 func (e Env) pullRequest(b rex.Backend, from, number string, s startOpts) error {
+	if err := validatePRNumber(number); err != nil {
+		return err
+	}
 	c, err := e.loadConfig()
 	if err != nil {
 		return err
@@ -288,6 +304,13 @@ func (e Env) pullRequest(b rex.Backend, from, number string, s startOpts) error 
 		return e.openPlace(b, dir, s)
 	}
 	dir := filepath.Join(e.worktreeRoot(c), filepath.Base(main), "pr-"+number)
+	if err := e.checkoutPRWorktree(main, dir, number); err != nil {
+		return err
+	}
+	return e.openPlace(b, dir, s)
+}
+
+func (e Env) checkoutPRWorktree(main, dir, number string) error {
 	if _, err := worktree.Git(main, "worktree", "add", "--detach", dir); err != nil {
 		return err
 	}
@@ -299,10 +322,7 @@ func (e Env) pullRequest(b rex.Backend, from, number string, s startOpts) error 
 		_, _ = worktree.Git(main, "worktree", "remove", "--force", dir)
 		return err
 	}
-	if err := trustWorktreeDir(e.Home, dir); err != nil {
-		return err
-	}
-	return e.openPlace(b, dir, s)
+	return trustWorktreeDir(e.Home, dir)
 }
 
 func (e Env) removeWorktree(b rex.Backend, name string, force bool) error {
