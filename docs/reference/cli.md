@@ -126,10 +126,12 @@ by `rws_go` and `rws_agents` in `lua/rws.lua`.
 | Key | Tabs | Action |
 | --- | --- | --- |
 | `Enter` | All | Focus or open the selected folder, worktree, session, or agent pane. |
-| `Ctrl-F` | `Folders`, `Worktrees`, `Sessions` | Push the 3-tab `Files` popup (`Files`, `Hidden`, `Ignored`) for that directory. |
-| `Ctrl-G` | `Folders`, `Worktrees`, `Sessions` | Open `git diff` in a Rex tab (`<default-branch>...HEAD` on `Worktrees`, working diff otherwise) using git's configured pager with `LESS=RX`. |
-| `Ctrl-X` | `Worktrees` | Remove the selected worktree (non-forced) and reload. |
-| `Ctrl-X` | `Sessions` | Close the selected Rex place and reload. |
+| `Ctrl-F` | `Folders`, `Worktrees`, `Sessions` | Push the 3-tab `Files` popup (`Files`, `Hidden`, `Ignored`) with git status tags and file ages. |
+| `Ctrl-T` | `Worktrees` | Create and open a new worktree interactively (prompts for name, agent/flags, and prompt). |
+| `Ctrl-G` | `Worktrees` | Open `git diff --merge-base <default-branch>` inline in `delta` (or `less -RX`), returning to the popup on `q`. |
+| `Ctrl-O` | `Worktrees` | Open the worktree branch's open GitHub PR in the browser (when `gh` finds one). |
+| `Ctrl-X` | `Worktrees` | Remove the selected worktree (prompts `(y/N)` to force-remove if dirty) and reload. |
+| `Ctrl-X` | `Folders`, `Sessions` | Close an open Rex place (prompts `(y/N)` confirmation) and reload. |
 | `Ctrl-S` | `Agents` | Prompt for a message and send it inline to the selected agent pane (`rex send` + `Enter`) without leaving the popup. |
 
 ### `rws pick files` and `rws pick keys`

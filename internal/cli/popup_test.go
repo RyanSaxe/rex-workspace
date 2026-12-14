@@ -50,6 +50,15 @@ func seedDemoRepo(t *testing.T) (home, proj string) {
 	return home, proj
 }
 
+func mustLoadPopupOne(t *testing.T, p popup.Popup, tab int) popup.Row {
+	t.Helper()
+	rows, err := p.Load(tab, nil)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("Load(%d) = %+v (%v), want 1 row", tab, rows, err)
+	}
+	return rows[0]
+}
+
 func TestGoPopupLoadAndPreview(t *testing.T) {
 	home, proj := seedDemoRepo(t)
 	env := Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
@@ -63,21 +72,27 @@ func TestGoPopupLoadAndPreview(t *testing.T) {
 	}
 
 	gp := env.goPopup(b, cfg, goTabFolders)
-	folderRows, err := gp.Load(goTabFolders, nil)
-	if err != nil || len(folderRows) != 1 || folderRows[0].Title != "demo" {
-		t.Fatalf("Folders tab rows = %+v (%v)", folderRows, err)
+	folderRow := mustLoadPopupOne(t, gp, goTabFolders)
+	if folderRow.Title != "demo" || folderRow.Tag.Value() != "session" {
+		t.Fatalf("open folder row = %+v, want demo tagged session", folderRow)
 	}
-	prev, err := gp.Fetch(folderRows[0])
-	if err != nil || !strings.Contains(prev.(string), "hello world.go") {
-		t.Fatalf("Folder preview = %#v (%v)", prev, err)
+	if prev, err := gp.Fetch(folderRow); err != nil || !strings.Contains(string(prev.(popup.Screen)), "agent output line") {
+		t.Fatalf("Open folder preview = %#v (%v), want live pane capture", prev, err)
 	}
-	agentRows, err := gp.Load(goTabAgents, nil)
-	if err != nil || len(agentRows) != 1 {
-		t.Fatalf("Agents tab rows = %+v (%v)", agentRows, err)
-	}
-	agentPrev, err := gp.Fetch(agentRows[0])
-	if err != nil || !strings.Contains(string(agentPrev.(popup.Screen)), "agent output line") {
+	agentRow := mustLoadPopupOne(t, gp, goTabAgents)
+	if agentPrev, err := gp.Fetch(agentRow); err != nil || !strings.Contains(string(agentPrev.(popup.Screen)), "agent output line") {
 		t.Fatalf("Agent preview = %#v (%v)", agentPrev, err)
+	}
+}
+
+func TestGoPopupClosedFolderShowsGitTreeSummary(t *testing.T) {
+	home, _ := seedDemoRepo(t)
+	env := Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
+	cfg := Config{OpenAs: "tab", SyntaxTheme: "terminal16", ScanRoots: []string{filepath.Join(home, "Projects")}}
+	closedGP := env.goPopup(&stubBackend{}, cfg, goTabFolders)
+	closedRow := mustLoadPopupOne(t, closedGP, goTabFolders)
+	if closedPrev, err := closedGP.Fetch(closedRow); err != nil || !strings.Contains(closedPrev.(string), "hello world.go") {
+		t.Fatalf("Closed folder preview = %#v (%v)", closedPrev, err)
 	}
 }
 

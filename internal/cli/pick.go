@@ -101,34 +101,56 @@ func (e Env) goPickItems(b rex.Backend) ([]pickItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	wtRoot := e.worktreeRoot(cfg)
+	fs := e.collectFolders(cfg)
 	snap, _ := b.Snapshot()
-	statuses := snap.Statuses()
-	items, err := e.worktreePickItems(func() (rex.Snapshot, error) { return snap, nil })
-	if err != nil {
-		return nil, err
-	}
-	seen := make(map[string]bool, len(items))
-	for _, it := range items {
-		seen[it.ID] = true
-	}
-	for _, dir := range e.collectFolders(cfg) {
-		if seen[dir] {
-			continue
-		}
-		seen[dir] = true
-		detail := ""
-		if st, ok := statuses[worktree.LabelFor(dir, e.Home)]; ok {
-			detail = st.String()
-		}
+	places := firstPlaces(snap)
+	items := make([]pickItem, 0, len(fs))
+	for _, f := range fs {
+		at, open := places[worktree.LabelFor(f.dir, e.Home)]
+		icon, title := folderIconTitle(wtRoot, f.dir)
 		items = append(items, pickItem{
-			ID:       dir,
-			Title:    filepath.Base(dir),
-			Subtitle: tilde(e.Home, dir),
-			Icon:     "folder",
-			Detail:   detail,
+			ID:       f.dir,
+			Title:    title,
+			Subtitle: tilde(e.Home, f.dir),
+			Icon:     icon,
+			Detail:   folderPickDetail(at, open, f.bookmark),
 		})
 	}
 	return items, nil
+}
+
+func firstPlaces(snap rex.Snapshot) map[string]rex.Place {
+	places := map[string]rex.Place{}
+	for _, p := range snap.Places() {
+		if _, ok := places[p.Label]; !ok {
+			places[p.Label] = p
+		}
+	}
+	return places
+}
+
+func folderIconTitle(wtRoot, dir string) (icon, title string) {
+	if worktree.IsWorktree(wtRoot, dir) {
+		if rel, err := filepath.Rel(wtRoot, dir); err == nil {
+			return "branch", rel
+		}
+		return "branch", filepath.Base(dir)
+	}
+	return "folder", filepath.Base(dir)
+}
+
+func folderPickDetail(at rex.Place, open, bookmark bool) string {
+	switch {
+	case open && at.Named:
+		return "tab"
+	case open:
+		return "session"
+	case bookmark:
+		return "bookmark"
+	default:
+		return ""
+	}
 }
 
 func (e Env) worktreePickItems(snapshot func() (rex.Snapshot, error)) ([]pickItem, error) {
@@ -160,8 +182,12 @@ func (e Env) agentPickItems(b rex.Backend) ([]pickItem, error) {
 	})
 	items := make([]pickItem, 0, len(ps))
 	for _, p := range ps {
+		app := p.App
+		if app == "claude-code" {
+			app = ""
+		}
 		placeLabel := cmp.Or(p.TabName, p.Label)
-		sub := strings.Join(slices.DeleteFunc([]string{placeLabel, tilde(e.Home, p.Folder), p.App}, func(v string) bool { return v == "" }), " · ")
+		sub := strings.Join(slices.DeleteFunc([]string{placeLabel, tilde(e.Home, p.Folder), app}, func(v string) bool { return v == "" }), " · ")
 		items = append(items, pickItem{
 			ID:        p.Session + "|" + p.ID,
 			Title:     cmp.Or(p.Title, placeLabel),

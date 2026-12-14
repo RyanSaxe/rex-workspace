@@ -1,5 +1,5 @@
-// Package pickers exports rws's built-in Rex popups (Folders, Worktrees,
-// Sessions, Agents, Files, Keys, and the combined Go popup) so custom Go
+// Package pickers exports rws's built-in Rex popups (Go, Folders, Worktrees,
+// Sessions, Agents, Files, Keys) and NewWorktreeRequest/Options so custom Go
 // wrappers can reuse and extend them with popup.Combine.
 package pickers
 
@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/RyanSaxe/rex-workspace/layout"
@@ -28,6 +29,15 @@ const (
 	TabAgents
 )
 
+// NewWorktreeRequest carries the answers collected by Worktrees' Ctrl-T prompt.
+type NewWorktreeRequest struct {
+	From   string
+	Name   string
+	Agent  string
+	Flags  []string
+	Prompt string
+}
+
 // Options configures the built-in pickers. A zero Options works out of the box
 // using the user's home directory, ~/worktrees, and default Rex tab/session
 // actions.
@@ -39,11 +49,15 @@ type Options struct {
 	SyntaxTheme    string
 	FilePreview    string
 	Editor         string
+	DefaultAgent   string
 	ListWorktrees  func(snapshot func() (rex.Snapshot, error)) ([]worktree.Info, error)
 	Open           func(dir string) error
 	OpenFile       func(dir, path string) error
-	Diff           func(dir string, wt *worktree.Info) error
-	RemoveWorktree func(wt worktree.Info) error
+	CreateWorktree func(req NewWorktreeRequest) error
+	RemoveWorktree func(wt worktree.Info, force bool) error
+
+	sharedWalk     func(tab int, show func([]folderEntry)) ([]folderEntry, error)
+	sharedSnapshot func(tab int, show func(rex.Snapshot)) (rex.Snapshot, error)
 }
 
 func (o Options) home() string {
@@ -61,134 +75,144 @@ func (o Options) worktreeRoot() string {
 	return filepath.Join(o.home(), "worktrees")
 }
 
-func (o Options) syntaxTheme() string {
-	return cmp.Or(o.SyntaxTheme, "terminal16")
+func (o Options) syntaxTheme() string { return cmp.Or(o.SyntaxTheme, "terminal16") }
+
+func (o Options) editor() string { return cmp.Or(o.Editor, os.Getenv("EDITOR"), "nvim") }
+
+type folderEntry struct {
+	dir      string
+	at       time.Time
+	bookmark bool
 }
 
-func (o Options) editor() string {
-	return cmp.Or(o.Editor, os.Getenv("EDITOR"), "nvim")
+type placeRow struct {
+	dir  string
+	at   rex.Place
+	pane rex.Pane
+}
+
+// perLoad shares one walk or snapshot across tabs of a single load cycle.
+func perLoad[T any](work func(report func(T)) (T, error)) func(tab int, progress func(T)) (T, error) {
+	var (
+		mu    sync.Mutex
+		run   func(progress func(T)) (T, error)
+		asked map[int]bool
+	)
+	return func(tab int, progress func(T)) (T, error) {
+		mu.Lock()
+		if run == nil || asked[tab] {
+			run, asked = onceWork(work), map[int]bool{}
+		}
+		asked[tab] = true
+		this := run
+		mu.Unlock()
+		return this(progress)
+	}
+}
+
+func onceWork[T any](work func(report func(T)) (T, error)) func(progress func(T)) (T, error) {
+	var (
+		do     sync.Once
+		result T
+		err    error
+	)
+	return func(progress func(T)) (T, error) {
+		do.Do(func() {
+			if progress == nil {
+				progress = func(T) {}
+			}
+			result, err = work(progress)
+		})
+		return result, err
+	}
 }
 
 // Go returns the default 4-tab popup (Folders, Worktrees, Sessions, Agents)
-// composed via popup.Combine, opening on startTab.
+// composed via popup.Combine, opening on startTab and sharing one folder walk
+// and Rex snapshot per load cycle across all four tabs.
 func Go(b rex.Backend, opts Options, startTab int) popup.Popup {
+	shared := opts
+	shared.sharedWalk = perLoad(func(report func([]folderEntry)) ([]folderEntry, error) {
+		return collectFolders(opts, report), nil
+	})
+	shared.sharedSnapshot = perLoad(func(func(rex.Snapshot)) (rex.Snapshot, error) {
+		return b.Snapshot()
+	})
 	p := popup.Combine(
-		Folders(b, opts),
-		Worktrees(b, opts),
-		Sessions(b, opts),
-		Agents(b, opts),
+		Folders(b, shared),
+		Worktrees(b, shared),
+		Sessions(b, shared),
+		Agents(b, shared),
 	)
-	p.Noun = "places"
+	p.Noun = "folders, worktrees, sessions and agents"
 	p.Start = startTab
 	return p
 }
 
-// Folders returns a single-tab popup listing bookmarked and discovered git
-// repositories with git/tree previews and open, files, and diff actions.
+// Folders returns a single-tab popup listing repositories, worktrees, and
+// bookmarks sorted by latest git activity, streaming rows progressively, with
+// live pane previews when open and Ctrl-X confirmation close / Ctrl-F files.
 func Folders(b rex.Backend, opts Options) popup.Popup {
 	return popup.Popup{
 		Noun: "folders",
-		Tabs: []popup.Tab{{Name: "Folders", Empty: "No repositories or bookmarks found."}},
-		Load: func(int, func([]popup.Row)) ([]popup.Row, error) {
-			return loadFolderRows(b, opts)
+		Tabs: []popup.Tab{{Name: "Folders", Empty: "No repositories, worktrees or bookmarks."}},
+		Load: func(_ int, show func([]popup.Row)) ([]popup.Row, error) {
+			return loadFolderTab(b, opts, show)
 		},
 		Fetch: func(r popup.Row) (any, error) {
-			dir, _ := r.Data.(string)
-			return folderPreview(dir), nil
+			return fetchPlacePreview(b, r)
 		},
-		Actions: []popup.Action{
-			{Key: "enter", Help: "go", Run: func(r popup.Row) tea.Cmd {
-				dir, _ := r.Data.(string)
-				return popup.Do(func() error { return openDir(b, opts, dir) }, popup.Quit)
-			}},
-			filesDrillAction(b, opts, func(r popup.Row) string { d, _ := r.Data.(string); return d }),
-			diffAction(b, opts, func(r popup.Row) (string, *worktree.Info) { d, _ := r.Data.(string); return d, nil }),
-		},
+		Actions: placeActions(b, opts),
 	}
 }
 
-// Worktrees returns a single-tab popup listing git worktrees with live pane or
-// git previews and open, files, diff, and remove actions.
-func Worktrees(b rex.Backend, opts Options) popup.Popup {
-	return popup.Popup{
-		Noun: "worktrees",
-		Tabs: []popup.Tab{{Name: "Worktrees", Empty: "No worktrees."}},
-		Load: func(int, func([]popup.Row)) ([]popup.Row, error) {
-			return loadWorktreeRows(b, opts)
-		},
-		Fetch: func(r popup.Row) (any, error) {
-			wt, ok := r.Data.(worktree.Info)
-			if !ok {
-				return "", nil
-			}
-			if screen, captured := captureWorktreePane(b, opts.home(), wt.Path); captured {
-				return screen, nil
-			}
-			return folderPreview(wt.Path), nil
-		},
-		Actions: []popup.Action{
-			{Key: "enter", Help: "go", Run: func(r popup.Row) tea.Cmd {
-				wt := r.Data.(worktree.Info)
-				return popup.Do(func() error { return openDir(b, opts, wt.Path) }, popup.Quit)
-			}},
-			filesDrillAction(b, opts, func(r popup.Row) string { return r.Data.(worktree.Info).Path }),
-			diffAction(b, opts, func(r popup.Row) (string, *worktree.Info) {
-				wt := r.Data.(worktree.Info)
-				return wt.Path, &wt
-			}),
-			{Key: "ctrl+x", Help: "remove", Run: func(r popup.Row) tea.Cmd {
-				wt := r.Data.(worktree.Info)
-				return removeWorktreeCmd(b, opts, wt)
-			}},
-		},
+func loadFolderTab(b rex.Backend, opts Options, show func([]popup.Row)) ([]popup.Row, error) {
+	var progress func([]folderEntry)
+	if show != nil {
+		progress = func(fs []folderEntry) {
+			show(buildFolderRows(opts, fs, rex.Snapshot{}))
+		}
 	}
+	var fs []folderEntry
+	if opts.sharedWalk != nil {
+		fs, _ = opts.sharedWalk(TabFolders, progress)
+	} else {
+		fs = collectFolders(opts, progress)
+	}
+	snap, err := loadSnapshot(b, opts, TabFolders)
+	return buildFolderRows(opts, fs, snap), err
 }
 
-type sessionRowData struct {
-	place rex.Place
-	pane  *rex.Pane
-	dir   string
-}
-
-// Sessions returns a single-tab popup listing open Rex sessions/places with
-// live pane previews and jump, files, diff, and close actions.
+// Sessions returns a single-tab popup listing open Rex sessions and named tabs
+// with running program/agent status tags, live pane previews, Ctrl-X
+// confirmation close, and Ctrl-F files.
 func Sessions(b rex.Backend, opts Options) popup.Popup {
 	return popup.Popup{
 		Noun: "sessions",
-		Tabs: []popup.Tab{{Name: "Sessions", Empty: "No Rex sessions."}},
-		Load: func(int, func([]popup.Row)) ([]popup.Row, error) {
-			return loadSessionRows(b, opts.home())
+		Tabs: []popup.Tab{{Name: "Sessions", Empty: "No sessions are running."}},
+		Load: func(_ int, _ func([]popup.Row)) ([]popup.Row, error) {
+			snap, err := loadSnapshot(b, opts, TabSessions)
+			if err != nil {
+				return nil, err
+			}
+			var fs []folderEntry
+			if opts.sharedWalk != nil {
+				fs, _ = opts.sharedWalk(TabSessions, nil)
+			} else {
+				fs = collectFolders(opts, nil)
+			}
+			return buildSessionRows(opts, fs, snap), nil
 		},
 		Fetch: func(r popup.Row) (any, error) {
-			d, ok := r.Data.(sessionRowData)
-			if !ok {
-				return "", nil
-			}
-			if d.pane != nil {
-				if screen, captured := capturePane(b, *d.pane); captured {
-					return screen, nil
-				}
-			}
-			return folderPreview(d.dir), nil
+			return fetchPlacePreview(b, r)
 		},
-		Actions: []popup.Action{
-			{Key: "enter", Help: "go", Run: func(r popup.Row) tea.Cmd {
-				d := r.Data.(sessionRowData)
-				return popup.Do(func() error { return b.Show(d.place) }, popup.Quit)
-			}},
-			filesDrillAction(b, opts, func(r popup.Row) string { return r.Data.(sessionRowData).dir }),
-			diffAction(b, opts, func(r popup.Row) (string, *worktree.Info) { return r.Data.(sessionRowData).dir, nil }),
-			{Key: "ctrl+x", Help: "close", Run: func(r popup.Row) tea.Cmd {
-				pl := r.Data.(sessionRowData).place
-				return popup.Do(func() error { return b.Kill(pl) }, popup.Reload("closed "+pl.Label))
-			}},
-		},
+		Actions: placeActions(b, opts),
 	}
 }
 
-// Agents returns a single-tab popup listing running agents across Rex with
-// live terminal tail previews, Enter to focus, and Ctrl-S inline send when
-// the backend implements rex.Sender.
+// Agents returns a single-tab popup listing running agents across Rex sorted
+// by latest report (most recent first), with live terminal tail previews,
+// Enter to focus, and Ctrl-S inline send when the backend implements rex.Sender.
 func Agents(b rex.Backend, opts Options) popup.Popup {
 	actions := []popup.Action{
 		{Key: "enter", Help: "go", Run: func(r popup.Row) tea.Cmd {
@@ -201,9 +225,13 @@ func Agents(b rex.Backend, opts Options) popup.Popup {
 	}
 	return popup.Popup{
 		Noun: "agents",
-		Tabs: []popup.Tab{{Name: "Agents", Empty: "No active agents."}},
-		Load: func(int, func([]popup.Row)) ([]popup.Row, error) {
-			return loadAgentRows(b, opts.home())
+		Tabs: []popup.Tab{{Name: "Agents", Empty: "No terminal reports a program status."}},
+		Load: func(_ int, _ func([]popup.Row)) ([]popup.Row, error) {
+			snap, err := loadSnapshot(b, opts, TabAgents)
+			if err != nil {
+				return nil, err
+			}
+			return buildAgentRows(opts.home(), snap), nil
 		},
 		Fetch: func(r popup.Row) (any, error) {
 			pane, ok := r.Data.(rex.Pane)
@@ -213,10 +241,17 @@ func Agents(b rex.Backend, opts Options) popup.Popup {
 			if screen, captured := capturePane(b, pane); captured {
 				return screen, nil
 			}
-			return folderPreview(pane.Folder), nil
+			return folderSummary(pane.Folder), nil
 		},
 		Actions: actions,
 	}
+}
+
+func loadSnapshot(b rex.Backend, opts Options, tab int) (rex.Snapshot, error) {
+	if opts.sharedSnapshot != nil {
+		return opts.sharedSnapshot(tab, nil)
+	}
+	return b.Snapshot()
 }
 
 func agentSendAction(sender rex.Sender) popup.Action {
@@ -238,144 +273,196 @@ func agentSendAction(sender rex.Sender) popup.Action {
 	}
 }
 
-func loadFolderRows(b rex.Backend, opts Options) ([]popup.Row, error) {
-	home := opts.home()
-	snap, _ := b.Snapshot()
-	statuses := snap.Statuses()
-	dirs := collectFolders(opts)
-	rows := make([]popup.Row, 0, len(dirs))
-	for _, dir := range dirs {
-		label := worktree.LabelFor(dir, home)
-		detail := tilde(home, dir)
-		if branch := worktree.Branch(dir); branch != "" {
-			detail += " · " + branch
-		}
-		r := popup.Row{
-			ID:        "folder:" + dir,
-			Title:     filepath.Base(dir),
-			Detail:    detail,
-			Qualifier: relAge(worktree.Activity(dir)),
-			Data:      dir,
-		}
-		if st, ok := statuses[label]; ok {
-			r.Tag = statusTag(st)
-		}
-		rows = append(rows, r)
+func placeActions(b rex.Backend, opts Options) []popup.Action {
+	return []popup.Action{
+		{Key: "enter", Help: "go", Run: func(r popup.Row) tea.Cmd {
+			p := r.Data.(placeRow)
+			return popup.Do(func() error {
+				if p.at.Session != "" {
+					return b.Show(p.at)
+				}
+				return openDir(b, opts, p.dir)
+			}, popup.Quit)
+		}},
+		{
+			Key: "ctrl+x", Help: "close",
+			When: func(_ int, r popup.Row) bool {
+				p, ok := r.Data.(placeRow)
+				return ok && p.at.Session != ""
+			},
+			Run: func(r popup.Row) tea.Cmd {
+				at := r.Data.(placeRow).at
+				return popup.Ask("Close "+r.Title+" and everything running in it? (y/N)", func(answer string) tea.Cmd {
+					if !strings.EqualFold(answer, "y") {
+						return nil
+					}
+					return popup.Do(func() error { return b.Kill(at) }, popup.Reload("closed "+r.Title))
+				})
+			},
+		},
+		filesDrillAction(b, opts, func(r popup.Row) string {
+			p, _ := r.Data.(placeRow)
+			return p.dir
+		}),
 	}
-	return rows, nil
 }
 
-func collectFolders(opts Options) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(dir string) {
-		if dir == "" || seen[dir] {
+func fetchPlacePreview(b rex.Backend, r popup.Row) (any, error) {
+	d, ok := r.Data.(placeRow)
+	if !ok {
+		return nil, nil
+	}
+	if d.pane.ID != "" {
+		out, err := b.Capture(d.pane)
+		return popup.Tail(out), err
+	}
+	if d.dir != "" {
+		return folderSummary(d.dir), nil
+	}
+	return nil, nil
+}
+
+// collectFolders lists worktrees, bookmarks, and discovered repositories sorted
+// by latest git activity, calling found progressively as batches arrive.
+func collectFolders(opts Options, found func([]folderEntry)) []folderEntry {
+	var fs []folderEntry
+	listed := map[string]bool{}
+	marks := opts.Bookmarks
+	add := func(dirs []string) {
+		changed := false
+		for _, d := range dirs {
+			if d == "" || listed[d] {
+				continue
+			}
+			if info, err := os.Stat(d); err == nil && info.IsDir() {
+				listed[d] = true
+				fs = append(fs, folderEntry{dir: d, at: worktree.Activity(d), bookmark: slices.Contains(marks, d)})
+				changed = true
+			}
+		}
+		if !changed {
 			return
 		}
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			seen[dir] = true
-			out = append(out, dir)
+		slices.SortStableFunc(fs, func(a, b folderEntry) int { return b.at.Compare(a.at) })
+		if found != nil {
+			found(slices.Clone(fs))
 		}
 	}
-	for _, bm := range opts.Bookmarks {
-		add(bm)
-	}
-	for _, repo := range worktree.DiscoverRepos(opts.ScanRoots) {
-		add(repo)
-	}
-	return out
-}
-
-func loadWorktreeRows(b rex.Backend, opts Options) ([]popup.Row, error) {
-	wts, err := listWorktrees(b, opts)
-	if err != nil {
-		return nil, err
-	}
-	rows := make([]popup.Row, len(wts))
+	wts, _ := filepath.Glob(filepath.Join(opts.worktreeRoot(), "*", "*", ".git"))
+	wtDirs := make([]string, len(wts))
 	for i, w := range wts {
-		detail := w.Project
-		if w.Branch != "" && w.Branch != w.Name {
-			detail += " · " + w.Branch
-		}
-		if w.Subject != "" {
-			detail += " · " + w.Subject
-		}
-		r := popup.Row{
-			ID:        "wt:" + w.Path,
-			Title:     w.Name,
-			Detail:    detail,
-			Qualifier: relAge(w.Updated),
-			Data:      w,
-		}
-		if s, ok := rex.ParseStatus(w.State); ok {
-			r.Tag = statusTag(s)
-		}
-		rows[i] = r
+		wtDirs[i] = filepath.Dir(w)
 	}
-	return rows, nil
+	add(slices.Concat(wtDirs, marks))
+	walkRepoBatches(opts, add)
+	return fs
 }
 
-func listWorktrees(b rex.Backend, opts Options) ([]worktree.Info, error) {
-	if opts.ListWorktrees != nil {
-		return opts.ListWorktrees(b.Snapshot)
+func walkRepoBatches(opts Options, add func([]string)) {
+	roots := opts.ScanRoots
+	if len(roots) == 0 {
+		roots = []string{opts.home()}
 	}
-	home := opts.home()
-	wts := worktree.Dirs(opts.worktreeRoot(), "")
-	snap, _ := b.Snapshot()
-	states := snap.Statuses()
-	for i := range wts {
-		if s, ok := states[worktree.LabelFor(wts[i].Path, home)]; ok {
-			wts[i].State = s.String()
+	wtBase := filepath.Base(opts.worktreeRoot())
+	for _, root := range roots {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
 		}
-		wts[i].Updated, wts[i].Subject = worktree.LastCommit(wts[i].Path)
+		if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+			add([]string{root})
+			continue
+		}
+		for _, e := range entries {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || e.Name() == wtBase {
+				continue
+			}
+			if repos := worktree.DiscoverRepos([]string{filepath.Join(root, e.Name())}); len(repos) > 0 {
+				add(repos)
+			}
+		}
 	}
-	worktree.Sort(wts, "")
-	return wts, nil
 }
 
-func loadSessionRows(b rex.Backend, home string) ([]popup.Row, error) {
-	snap, err := b.Snapshot()
-	if err != nil {
-		return nil, err
-	}
-	places := snap.Places()
-	statuses := snap.Statuses()
-	rows := make([]popup.Row, 0, len(places))
-	for _, pl := range places {
-		var lp *rex.Pane
-		dir := ""
-		if pane, ok := snap.Landing(pl); ok {
-			p := pane
-			lp = &p
-			dir = p.Folder
-		}
+func buildFolderRows(opts Options, fs []folderEntry, snap rex.Snapshot) []popup.Row {
+	home, wtRoot := opts.home(), opts.worktreeRoot()
+	places := firstPlacesByLabel(snap)
+	rows := make([]popup.Row, 0, len(fs))
+	for _, f := range fs {
+		at, open := places[worktree.LabelFor(f.dir, home)]
+		pane, _ := snap.Landing(at)
 		r := popup.Row{
-			ID:     "place:" + pl.Session + ":" + pl.Tab,
-			Title:  pl.Label,
-			Detail: tilde(home, dir),
-			Data:   sessionRowData{place: pl, pane: lp, dir: dir},
+			ID:        "folder:" + f.dir,
+			Title:     folderTitle(wtRoot, f.dir),
+			Detail:    tilde(home, f.dir),
+			Qualifier: relAge(f.at),
+			Data:      placeRow{dir: f.dir, at: at, pane: pane},
 		}
-		if st, ok := statuses[pl.Label]; ok {
-			r.Tag = statusTag(st)
+		switch {
+		case open && at.Named:
+			r.Tag = popup.Green.SetString("tab")
+		case open:
+			r.Tag = popup.Green.SetString("session")
+		case f.bookmark:
+			r.Tag = popup.Dim.SetString("bookmark")
 		}
 		rows = append(rows, r)
 	}
-	return rows, nil
+	return rows
 }
 
-func loadAgentRows(b rex.Backend, home string) ([]popup.Row, error) {
-	snap, err := b.Snapshot()
-	if err != nil {
-		return nil, err
+func firstPlacesByLabel(snap rex.Snapshot) map[string]rex.Place {
+	places := map[string]rex.Place{}
+	for _, p := range snap.Places() {
+		if _, ok := places[p.Label]; !ok {
+			places[p.Label] = p
+		}
 	}
+	return places
+}
+
+func buildSessionRows(opts Options, fs []folderEntry, snap rex.Snapshot) []popup.Row {
+	home := opts.home()
+	dirs := map[string]string{}
+	for _, f := range fs {
+		dirs[worktree.LabelFor(f.dir, home)] = f.dir
+	}
+	places := snap.Places()
+	rows := make([]popup.Row, len(places))
+	for i, at := range places {
+		dir, tag := dirs[at.Label], popup.Dim.SetString("open")
+		pane, ok := snap.Landing(at)
+		if ok {
+			tag = doingTag(pane)
+		}
+		if dir == "" {
+			dir = pane.Folder
+		}
+		rows[i] = popup.Row{
+			ID:     "place:" + at.Session + ":" + at.Tab,
+			Title:  at.Label,
+			Detail: tilde(home, dir),
+			Tag:    tag,
+			Data:   placeRow{dir: dir, at: at, pane: pane},
+		}
+	}
+	return rows
+}
+
+func buildAgentRows(home string, snap rex.Snapshot) []popup.Row {
 	ps := snap.Agents()
+	// Sort purely by recency (latest report first), matching original ws.
 	slices.SortFunc(ps, func(a, b rex.Pane) int {
-		return cmp.Or(cmp.Compare(a.Status, b.Status), b.Updated.Compare(a.Updated), cmp.Compare(a.ID, b.ID))
+		return cmp.Or(b.Updated.Compare(a.Updated), cmp.Compare(a.ID, b.ID))
 	})
 	rows := make([]popup.Row, len(ps))
 	for i, p := range ps {
+		app := p.App
+		if app == "claude-code" {
+			app = ""
+		}
 		placeLabel := cmp.Or(p.TabName, p.Label)
-		parts := slices.DeleteFunc([]string{placeLabel, tilde(home, p.Folder), p.App}, func(v string) bool { return v == "" })
+		parts := slices.DeleteFunc([]string{placeLabel, tilde(home, p.Folder), app}, func(v string) bool { return v == "" })
 		rows[i] = popup.Row{
 			ID:        "agent:" + p.ID,
 			Title:     cmp.Or(p.Title, placeLabel),
@@ -385,7 +472,21 @@ func loadAgentRows(b rex.Backend, home string) ([]popup.Row, error) {
 			Data:      p,
 		}
 	}
-	return rows, nil
+	return rows
+}
+
+func folderTitle(wtRoot, dir string) string {
+	if rel, err := filepath.Rel(wtRoot, dir); err == nil && !strings.HasPrefix(rel, "..") && strings.Count(rel, "/") == 1 {
+		return rel
+	}
+	return filepath.Base(dir)
+}
+
+func doingTag(p rex.Pane) lipgloss.Style {
+	if p.Status != rex.Open {
+		return statusTag(p.Status)
+	}
+	return popup.Dim.SetString(cmp.Or(p.Program, "open"))
 }
 
 func filesDrillAction(b rex.Backend, opts Options, dirOf func(popup.Row) string) popup.Action {
@@ -395,21 +496,6 @@ func filesDrillAction(b rex.Backend, opts Options, dirOf func(popup.Row) string)
 		When: func(_ int, r popup.Row) bool { return dirOf(r) != "" },
 		Run: func(r popup.Row) tea.Cmd {
 			return popup.Push(Files(b, dirOf(r), opts))
-		},
-	}
-}
-
-func diffAction(b rex.Backend, opts Options, target func(popup.Row) (string, *worktree.Info)) popup.Action {
-	return popup.Action{
-		Key:  "ctrl+g",
-		Help: "diff",
-		When: func(_ int, r popup.Row) bool {
-			dir, _ := target(r)
-			return dir != ""
-		},
-		Run: func(r popup.Row) tea.Cmd {
-			dir, wt := target(r)
-			return popup.Do(func() error { return openDiff(b, opts, dir, wt) }, popup.Quit)
 		},
 	}
 }
@@ -432,56 +518,6 @@ func openDir(b rex.Backend, opts Options, dir string) error {
 		}
 	}
 	return b.Show(place)
-}
-
-func openDiff(b rex.Backend, opts Options, dir string, wt *worktree.Info) error {
-	if opts.Diff != nil {
-		return opts.Diff(dir, wt)
-	}
-	cmd := []string{"env", "LESS=RX", "git", "-C", dir, "diff"}
-	if wt != nil {
-		if base := worktree.DefaultBranch(dir); base != "" {
-			cmd = []string{"env", "LESS=RX", "git", "-C", dir, "diff", base + "...HEAD"}
-		}
-	}
-	return runInTab(b, opts.home(), dir, cmd)
-}
-
-func removeWorktreeCmd(b rex.Backend, opts Options, wt worktree.Info) tea.Cmd {
-	name := wt.Project + "/" + wt.Name
-	return func() tea.Msg {
-		var err error
-		if opts.RemoveWorktree != nil {
-			err = opts.RemoveWorktree(wt)
-		} else {
-			err = defaultRemoveWorktree(b, opts.home(), wt)
-		}
-		if err != nil {
-			return popup.Reload(err.Error())
-		}
-		return popup.Reload("removed " + name)
-	}
-}
-
-func defaultRemoveWorktree(b rex.Backend, home string, wt worktree.Info) error {
-	mainRepo, err := worktree.MainCheckout(wt.Path)
-	if err != nil {
-		return err
-	}
-	branch, _ := worktree.Git(wt.Path, "branch", "--show-current")
-	if _, err := worktree.Git(mainRepo, "worktree", "remove", wt.Path); err != nil {
-		return err
-	}
-	var branchErr error
-	if branch != "" {
-		branchErr = worktree.DeleteBranch(mainRepo, branch, false)
-	}
-	if place, found, err := rex.Find(b, worktree.LabelFor(wt.Path, home)); err == nil && found {
-		if err := b.Kill(place); err != nil {
-			return err
-		}
-	}
-	return branchErr
 }
 
 func runInTab(b rex.Backend, home, dir string, command []string) error {
@@ -512,53 +548,31 @@ func capturePane(b rex.Backend, pane rex.Pane) (popup.Screen, bool) {
 	return popup.Tail(text), true
 }
 
-func captureWorktreePane(b rex.Backend, home, dir string) (popup.Screen, bool) {
-	snap, err := b.Snapshot()
-	if err != nil {
-		return "", false
-	}
-	pl, ok := snap.Find(worktree.LabelFor(dir, home))
-	if !ok {
-		return "", false
-	}
-	pane, ok := snap.Landing(pl)
-	if !ok {
-		return "", false
-	}
-	return capturePane(b, pane)
-}
-
-func folderPreview(dir string) string {
+func gitSummary(dir string) string {
 	if dir == "" {
 		return ""
 	}
-	var sections []string
-	if summary := gitSummary(dir); summary != "" {
-		sections = append(sections, summary)
+	status, err := worktree.Git(dir, "-c", "color.ui=always", "status", "--short", "--branch")
+	if err != nil {
+		return popup.Dim.Render("not a git repository")
 	}
-	if tree := worktree.Tree(dir, 2, 25); tree != "" {
-		sections = append(sections, tree)
-	}
-	return strings.Join(sections, "\n\n")
+	logOut, _ := worktree.Git(dir, "-c", "color.ui=always", "log", "--oneline", "--decorate", "-100")
+	return status + "\n\n" + logOut
 }
 
-func gitSummary(dir string) string {
-	branch := worktree.Branch(dir)
-	if branch == "" {
+func folderSummary(dir string) string {
+	if dir == "" {
 		return ""
 	}
-	lines := []string{popup.Bold.Render("branch: ") + popup.Accent.Render(branch)}
-	if status, err := worktree.Git(dir, "status", "--short"); err == nil && status != "" {
-		stLines := strings.Split(status, "\n")
-		if len(stLines) > 8 {
-			stLines = append(stLines[:8], fmt.Sprintf("... (+%d more)", len(stLines)-8))
-		}
-		lines = append(lines, strings.Join(stLines, "\n"))
+	summary := gitSummary(dir)
+	tree := worktree.Tree(dir, 2, 25)
+	if status, logOut, ok := strings.Cut(summary, "\n\n"); ok && tree != "" {
+		return status + "\n\n" + tree + "\n\n" + logOut
 	}
-	if logOut, err := worktree.Git(dir, "log", "-n", "5", "--oneline"); err == nil && logOut != "" {
-		lines = append(lines, popup.Dim.Render(logOut))
+	if tree != "" {
+		return summary + "\n\n" + tree
 	}
-	return strings.Join(lines, "\n")
+	return summary
 }
 
 func statusTag(s rex.Status) lipgloss.Style {
@@ -579,15 +593,12 @@ func relAge(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	d := time.Since(t)
-	switch {
-	case d < time.Minute:
-		return "now"
-	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d.Minutes()))
-	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh", int(d.Hours()))
-	default:
-		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	day, age := 24*time.Hour, time.Since(t)
+	units := []time.Duration{365 * day, 30 * day, 7 * day, day, time.Hour, time.Minute}
+	for i, name := range []string{"y", "mo", "w", "d", "h", "m"} {
+		if age >= units[i] {
+			return fmt.Sprintf("%d%s", age/units[i], name)
+		}
 	}
+	return "now"
 }

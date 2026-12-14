@@ -4,6 +4,8 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/RyanSaxe/rex-workspace/pickers"
 	"github.com/RyanSaxe/rex-workspace/popup"
@@ -27,6 +29,7 @@ func (e Env) pickerOptions(b rex.Backend, cfg Config) pickers.Options {
 		SyntaxTheme:   cfg.SyntaxTheme,
 		FilePreview:   cfg.FilePreview,
 		Editor:        e.editor(cfg),
+		DefaultAgent:  cfg.Agent,
 		ListWorktrees: e.listWorktrees,
 		Open: func(dir string) error {
 			return e.openPlace(b, dir, startOpts{show: true})
@@ -34,17 +37,17 @@ func (e Env) pickerOptions(b rex.Backend, cfg Config) pickers.Options {
 		OpenFile: func(dir, path string) error {
 			return e.openFile(b, cfg, dir, path)
 		},
-		Diff: func(dir string, wt *worktree.Info) error {
-			cmd := []string{"env", "LESS=RX", "git", "-C", dir, "diff"}
-			if wt != nil {
-				if base := worktree.DefaultBranch(dir); base != "" {
-					cmd = []string{"env", "LESS=RX", "git", "-C", dir, "diff", base + "...HEAD"}
-				}
-			}
-			return e.runInTab(b, dir, cmd)
+		CreateWorktree: func(req pickers.NewWorktreeRequest) error {
+			return e.newWorktree(b, req.From, req.Name, "", startOpts{
+				layout: "agent",
+				agent:  req.Agent,
+				flags:  req.Flags,
+				prompt: req.Prompt,
+				show:   true,
+			})
 		},
-		RemoveWorktree: func(wt worktree.Info) error {
-			return e.removeWorktree(b, wt.Project+"/"+wt.Name, false)
+		RemoveWorktree: func(wt worktree.Info, force bool) error {
+			return e.removeWorktree(b, wt.Project+"/"+wt.Name, force)
 		},
 	}
 }
@@ -61,23 +64,36 @@ func (e Env) keysPopup(b rex.Backend) popup.Popup {
 	return pickers.Keys(b)
 }
 
-func (e Env) collectFolders(cfg Config) []string {
+type folderItem struct {
+	dir      string
+	bookmark bool
+}
+
+func (e Env) collectFolders(cfg Config) []folderItem {
+	marks := e.bookmarks(cfg)
 	seen := map[string]bool{}
-	var out []string
+	var out []folderItem
 	add := func(dir string) {
 		if dir == "" || seen[dir] {
 			return
 		}
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			seen[dir] = true
-			out = append(out, dir)
+			out = append(out, folderItem{dir: dir, bookmark: slices.Contains(marks, dir)})
 		}
 	}
-	for _, bm := range e.bookmarks(cfg) {
+	wts, _ := filepath.Glob(filepath.Join(e.worktreeRoot(cfg), "*", "*", ".git"))
+	for _, w := range wts {
+		add(filepath.Dir(w))
+	}
+	for _, bm := range marks {
 		add(bm)
 	}
 	for _, repo := range worktree.DiscoverRepos(e.scanRoots(cfg)) {
 		add(repo)
 	}
+	slices.SortStableFunc(out, func(a, b folderItem) int {
+		return worktree.Activity(b.dir).Compare(worktree.Activity(a.dir))
+	})
 	return out
 }
