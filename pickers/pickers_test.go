@@ -217,3 +217,12 @@ func TestGoCanBeExtendedWithCustomTabViaCombine(t *testing.T) {
 		t.Fatalf("Agents preview = %#v (%v)", prev, err)
 	}
 }
+
+func TestWorktreesEmptyMessageUsesConfiguredRoot(t *testing.T) {
+	home := t.TempDir()
+	custom := filepath.Join(home, "wt")
+	p := pickers.Worktrees(&fakeSenderBackend{}, pickers.Options{Home: home, WorktreeRoot: custom})
+	if p.Tabs[0].Empty != "No worktrees under ~/wt." {
+		t.Fatalf("empty message = %q, want %q", p.Tabs[0].Empty, "No worktrees under ~/wt.")
+	}
+}

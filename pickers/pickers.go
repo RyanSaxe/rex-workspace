@@ -77,7 +77,9 @@ func (o Options) worktreeRoot() string {
 
 func (o Options) syntaxTheme() string { return cmp.Or(o.SyntaxTheme, "terminal16") }
 
-func (o Options) editor() string { return cmp.Or(o.Editor, os.Getenv("EDITOR"), "nvim") }
+func (o Options) editor() string {
+	return cmp.Or(o.Editor, os.Getenv("VISUAL"), os.Getenv("EDITOR"), "vi")
+}
 
 type folderEntry struct {
 	dir      string

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -37,7 +38,7 @@ type worktreeRow struct {
 func Worktrees(b rex.Backend, opts Options) popup.Popup {
 	return popup.Popup{
 		Noun: "worktrees",
-		Tabs: []popup.Tab{{Name: "Worktrees", Empty: "No worktrees under ~/worktrees."}},
+		Tabs: []popup.Tab{{Name: "Worktrees", Empty: "No worktrees under " + tilde(opts.home(), opts.worktreeRoot()) + "."}},
 		Load: func(_ int, show func([]popup.Row)) ([]popup.Row, error) {
 			return loadWorktreeTab(b, opts, show)
 		},
@@ -180,17 +181,27 @@ func worktreeActions(b rex.Backend, opts Options) []popup.Action {
 }
 
 func diffPagerCmd(w worktreeRow) tea.Cmd {
-	script := `git -C "$1" -c color.ui=always diff --merge-base "$2" | less -RX`
-	if _, err := exec.LookPath("delta"); err == nil {
-		script = `git -C "$1" diff --merge-base "$2" | delta --paging=always`
-	}
-	pager := exec.Command("sh", "-c", script, "sh", w.Path, w.base) //nolint:gosec // runs git diff piped to local delta or less pager
+	pager := exec.Command("git", "-C", w.Path, "--paginate", "diff", "--merge-base", w.base) //nolint:gosec // runs git diff through the user's configured git pager
+	// Drop -F (--quit-if-one-screen) from git's default LESS=FRX so short diffs
+	// stay open in the user's pager until they quit back to the popup.
+	pager.Env = setEnv(os.Environ(), "LESS", "RX")
 	return tea.ExecProcess(pager, func(err error) tea.Msg {
 		if err != nil {
 			return popup.Notice(err.Error())
 		}
 		return popup.Notice("")
 	})
+}
+
+func setEnv(env []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, prefix) {
+			out = append(out, kv)
+		}
+	}
+	return append(out, prefix+value)
 }
 
 func askNewWorktree(opts Options, r popup.Row) tea.Cmd {
