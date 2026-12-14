@@ -18,9 +18,11 @@ coding-agent orchestration, fuzzy terminal popups, and reusable Go packages.
   with `rws send --wait-idle`.
 - **Fuzzy terminal popups:** `rws pick` provides a 4-tab Go popup (`Folders`,
   `Worktrees`, `Sessions`, `Agents`) with live terminal and git previews,
-  `Ctrl-F` file drill-down with syntax highlighting, and a Rex keymap viewer.
-- **Reusable Go packages:** Import `rex`, `popup`, `layout`, `worktree`,
-  `agents`, `kitty`, and `markdown` to build custom Rex tools and pickers.
+  `Ctrl-S` inline agent messaging, `Ctrl-F` file drill-down with syntax
+  highlighting, and a Rex keymap viewer.
+- **Reusable Go packages:** Import `rex`, `popup`, `pickers`, `layout`,
+  `worktree`, `agents`, `kitty`, and `markdown` to build or extend custom Rex
+  tools and popups (including `popup.Combine` over the built-in `pickers`).
 
 Only [Rex](https://www.superlogical.com/rex) and `git` are required at runtime
 (plus optional [GitHub CLI (`gh`)](https://cli.github.com/) for `rws pr` and

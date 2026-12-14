@@ -1,7 +1,8 @@
 // Package rex drives Rex, the terminal multiplexer that holds sessions. A
 // folder's terminals are in its place, a session or a tab labeled after the
 // folder, so a program finds them again without keeping state of its own. An
-// agent is a pane whose program reports a status.
+// agent is a pane whose program reports a status, and Backend/Sender define
+// the session control and pane messaging contracts.
 package rex
 
 import (
@@ -168,6 +169,11 @@ type Backend interface {
 	// Follow calls changed at the start and whenever an agent may have
 	// changed since, and never returns.
 	Follow(changed func())
+}
+
+// A Sender delivers text and Enter directly to a pane. Rex implements Sender.
+type Sender interface {
+	Send(p Pane, text string, waitIdle bool, timeout time.Duration) error
 }
 
 // Detect returns the Rex backend for the current environment.

@@ -130,6 +130,7 @@ by `rws_go` and `rws_agents` in `lua/rws.lua`.
 | `Ctrl-G` | `Folders`, `Worktrees`, `Sessions` | Open `git diff` in a Rex tab (`<default-branch>...HEAD` on `Worktrees`, working diff otherwise) using git's configured pager with `LESS=RX`. |
 | `Ctrl-X` | `Worktrees` | Remove the selected worktree (non-forced) and reload. |
 | `Ctrl-X` | `Sessions` | Close the selected Rex place and reload. |
+| `Ctrl-S` | `Agents` | Prompt for a message and send it inline to the selected agent pane (`rex send` + `Enter`) without leaving the popup. |
 
 ### `rws pick files` and `rws pick keys`
 

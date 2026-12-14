@@ -1,6 +1,6 @@
-// 3-tab Files drill-down popup (Files, Hidden, Ignored) using pure-Go/git file
-// listing and Chroma syntax highlighting (or optional config.file_preview).
-package cli
+// 3-tab Files popup (Files, Hidden, Ignored) with pure-Go Chroma syntax
+// highlighting or an optional shell preview command.
+package pickers
 
 import (
 	"os/exec"
@@ -13,7 +13,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-func (e Env) filesPopup(b rex.Backend, cfg Config, dir string) popup.Popup {
+// Files returns a 3-tab popup browsing files, hidden files, and gitignored
+// files under dir with syntax-highlighted previews and Enter to edit.
+func Files(b rex.Backend, dir string, opts Options) popup.Popup {
 	return popup.Popup{
 		Noun:    "files",
 		OneLine: true,
@@ -23,8 +25,7 @@ func (e Env) filesPopup(b rex.Backend, cfg Config, dir string) popup.Popup {
 			{Name: "Ignored", Empty: "No ignored files."},
 		},
 		Load: func(tab int, _ func([]popup.Row)) ([]popup.Row, error) {
-			mode := worktree.FileMode(tab)
-			files, err := worktree.ListFiles(dir, mode)
+			files, err := worktree.ListFiles(dir, worktree.FileMode(tab))
 			if err != nil {
 				return nil, err
 			}
@@ -43,22 +44,29 @@ func (e Env) filesPopup(b rex.Backend, cfg Config, dir string) popup.Popup {
 			if !ok || path == "" {
 				return "", nil
 			}
-			return previewFile(path, cfg)
+			return previewFile(path, opts)
 		},
 		Actions: []popup.Action{
 			{Key: "enter", Help: "edit", Run: func(r popup.Row) tea.Cmd {
 				path := r.Data.(string)
-				return popup.Do(func() error { return e.openFile(b, cfg, dir, path) }, popup.Quit)
+				return popup.Do(func() error { return openFile(b, opts, dir, path) }, popup.Quit)
 			}},
 		},
 	}
 }
 
-func previewFile(path string, cfg Config) (string, error) {
-	if strings.TrimSpace(cfg.FilePreview) != "" {
-		return runCustomFilePreview(cfg.FilePreview, path)
+func openFile(b rex.Backend, opts Options, dir, path string) error {
+	if opts.OpenFile != nil {
+		return opts.OpenFile(dir, path)
 	}
-	return worktree.HighlightFile(path, 500, cfg.SyntaxTheme)
+	return runInTab(b, opts.home(), dir, []string{opts.editor(), path})
+}
+
+func previewFile(path string, opts Options) (string, error) {
+	if strings.TrimSpace(opts.FilePreview) != "" {
+		return runCustomFilePreview(opts.FilePreview, path)
+	}
+	return worktree.HighlightFile(path, 500, opts.syntaxTheme())
 }
 
 func runCustomFilePreview(template, path string) (string, error) {
@@ -66,7 +74,7 @@ func runCustomFilePreview(template, path string) (string, error) {
 	if script == template {
 		script += ` "$1"`
 	}
-	out, err := exec.Command("/bin/sh", "-c", script, "sh", path).CombinedOutput() //nolint:gosec // executes user-configured file_preview template from config.toml
+	out, err := exec.Command("/bin/sh", "-c", script, "sh", path).CombinedOutput() //nolint:gosec // executes user-configured file_preview template
 	if err != nil {
 		return string(out), err
 	}

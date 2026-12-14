@@ -100,11 +100,19 @@ func TestAgentsTabUsesWorktreeTabLabel(t *testing.T) {
 func TestAgentsTabExcludesFolderActions(t *testing.T) {
 	home, proj := seedDemoRepo(t)
 	env := Env{Home: home, ConfigDir: filepath.Join(home, ".config", "rws"), Worktrees: filepath.Join(home, "worktrees")}
-	b := &stubBackend{}
+	b := &stubBackend{
+		snap: rex.Snapshot{
+			Sessions: []rex.Session{{ID: "s1", Label: "demo"}},
+			Panes:    []rex.Pane{{Session: "s1", Label: "demo", ID: "b1", Folder: proj, App: "claude", Status: rex.Working}},
+		},
+	}
 	gp := env.goPopup(b, Config{OpenAs: "tab"}, goTabAgents)
-	row := popup.Row{ID: "agent:b1", Data: goRowData{tab: goTabAgents, dir: proj}}
+	rows, err := gp.Load(goTabAgents, nil)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("Load(goTabAgents) = %+v (%v)", rows, err)
+	}
 	for _, a := range gp.Actions {
-		if a.Key != "enter" && a.When != nil && a.When(goTabAgents, row) {
+		if a.Key != "enter" && a.Key != "ctrl+s" && a.When != nil && a.When(goTabAgents, rows[0]) {
 			t.Errorf("Agents tab unexpectedly enables action %q (%s)", a.Key, a.Help)
 		}
 	}

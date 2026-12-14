@@ -10,14 +10,17 @@ go get github.com/RyanSaxe/rex-workspace@latest
 
 ## Public packages
 
-- `rex`: Rex server backend (`Detect`, `Snapshot`, `SnapshotAll`, `Hosts`,
-  `Whoami`, `Find`, `Label`, `IsNoClientError`, `Create`, `CreateTab`, `Tab`,
-  `Show`, `Focus`, `Kill`, `Capture`, `Current`, `Exec`, `CopyFiles`, `Send`,
-  `Keymap`, `App`, `Follow`, `Rex.PlaceholderSize`).
+- `rex`: Rex server backend (`Backend`, `Sender`, `Detect`, `Snapshot`,
+  `SnapshotAll`, `Hosts`, `Whoami`, `Find`, `Label`, `IsNoClientError`,
+  `Create`, `CreateTab`, `Tab`, `Show`, `Focus`, `Kill`, `Capture`, `Current`,
+  `Exec`, `CopyFiles`, `Send`, `Keymap`, `App`, `Follow`, `Rex.PlaceholderSize`).
 - `popup`: Shared Bubble Tea fuzzy popup frame (`Popup`, `Tab`, `Row`,
-  `Action`, `Art`, `Screen`, `Tail`, `Match`, `Run`, `New`, `Placeholder`,
-  `WaitForSize`, `HasDarkBackground`, `Drain`, `Push`, `Ask`, `Do`, `DoThen`,
-  `Notice`, `Say`, `Reload`, `Quit`, `Fg`).
+  `Action`, `Art`, `Screen`, `Tail`, `Match`, `Combine`, `Run`, `New`,
+  `Placeholder`, `WaitForSize`, `HasDarkBackground`, `Drain`, `Push`, `Ask`,
+  `Do`, `DoThen`, `Notice`, `Say`, `Reload`, `Quit`, `Fg`).
+- `pickers`: Built-in Rex popups (`Go`, `Folders`, `Worktrees`, `Sessions`,
+  `Agents`, `Files`, `Keys`, `Options`) ready to compose and extend with
+  `popup.Combine`.
 - `layout`: TOML pane layout loader (`Pane`, `Load`, `Line`, `Quote`) with safe
   shell and ANSI-C control-character quoting and unknown `{placeholder}` checks.
 - `worktree`: Git worktree lifecycle and pure-Go previews (`MainCheckout`,
@@ -104,6 +107,31 @@ func main() {
 `popup.Placeholder(b)` queries `b.PlaceholderSize()` (`80x24` for `rex.Rex`,
 zero for other terminals) so `WaitForSize` avoids a first-frame layout flash
 when Rex creates a floating pane.
+
+## Composing and extending built-in popups
+
+Use `popup.Combine` with the `pickers` package to extend `rws`'s built-in tabs
+without rebuilding them. Each combined popup keeps its own 0-based tab indices,
+row `Data` payloads, preview handlers, and tab-scoped actions:
+
+```go
+b := rex.Detect(os.Getenv, "")
+base := pickers.Go(b, pickers.Options{}, pickers.TabAgents)
+questions := popup.Popup{
+	Noun: "questions",
+	Tabs: []popup.Tab{{Name: "Questions", Empty: "No pending questions."}},
+	Load: loadQuestions,
+	Fetch: previewQuestion,
+	Actions: questionActions,
+}
+// Folders, Worktrees, Sessions, Agents (with Ctrl-S inline send), and Questions
+combined := popup.Combine(base, questions)
+_ = popup.Run(combined, nil, popup.Placeholder(b))
+```
+
+You can also compose individual pickers (`pickers.Folders`, `pickers.Worktrees`,
+`pickers.Sessions`, `pickers.Agents`, `pickers.Files`, `pickers.Keys`) or append
+extra `popup.Action` values to a picker's `Actions` slice before combining.
 
 ## Styling, actions, and helpers
 
