@@ -226,3 +226,25 @@ func TestWorktreesEmptyMessageUsesConfiguredRoot(t *testing.T) {
 		t.Fatalf("empty message = %q, want %q", p.Tabs[0].Empty, "No worktrees under ~/wt.")
 	}
 }
+
+func TestFoldersSkipsLibraryAndMediaDirs(t *testing.T) {
+	home := t.TempDir()
+	for _, rel := range []string{
+		"Library/Caches/nested/.git",
+		"Applications/SomeApp/.git",
+		"Movies/clip/.git",
+		"generic/dotfiles/.git",
+	} {
+		if err := os.MkdirAll(filepath.Join(home, rel), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := pickers.Folders(&fakeSenderBackend{}, pickers.Options{Home: home})
+	rows, err := p.Load(0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Title != "dotfiles" {
+		t.Fatalf("Folders rows = %+v, want only [dotfiles]", rows)
+	}
+}

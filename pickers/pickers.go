@@ -365,25 +365,7 @@ func walkRepoBatches(opts Options, add func([]string)) {
 	if len(roots) == 0 {
 		roots = []string{opts.home()}
 	}
-	wtBase := filepath.Base(opts.worktreeRoot())
-	for _, root := range roots {
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
-			add([]string{root})
-			continue
-		}
-		for _, e := range entries {
-			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || e.Name() == wtBase {
-				continue
-			}
-			if repos := worktree.DiscoverRepos([]string{filepath.Join(root, e.Name())}); len(repos) > 0 {
-				add(repos)
-			}
-		}
-	}
+	worktree.WalkRepos(roots, []string{filepath.Base(opts.worktreeRoot())}, add)
 }
 
 func buildFolderRows(opts Options, fs []folderEntry, snap rex.Snapshot) []popup.Row {

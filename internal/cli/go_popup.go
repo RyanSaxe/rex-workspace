@@ -89,9 +89,11 @@ func (e Env) collectFolders(cfg Config) []folderItem {
 	for _, bm := range marks {
 		add(bm)
 	}
-	for _, repo := range worktree.DiscoverRepos(e.scanRoots(cfg)) {
-		add(repo)
-	}
+	worktree.WalkRepos(e.scanRoots(cfg), []string{filepath.Base(e.worktreeRoot(cfg))}, func(batch []string) {
+		for _, repo := range batch {
+			add(repo)
+		}
+	})
 	slices.SortStableFunc(out, func(a, b folderItem) int {
 		return worktree.Activity(b.dir).Compare(worktree.Activity(a.dir))
 	})

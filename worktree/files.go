@@ -1,5 +1,5 @@
-// File listing, pure-Go directory tree, Chroma syntax highlighting, and
-// repository sync helpers (zero external fd/bat/tree/rsync dependencies).
+// File listing, pure-Go directory tree, Chroma syntax highlighting,
+// repository discovery (WalkRepos/DiscoverRepos), and pure-Go copy helpers.
 package worktree
 
 import (
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -389,35 +390,85 @@ func numberLines(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-var skipRepoDirs = map[string]bool{"node_modules": true, "Library": true, "go": true}
+var skipRepoDirs = map[string]bool{
+	"Library":      true,
+	"node_modules": true,
+	"go":           true,
+	"Applications": true,
+	"Movies":       true,
+	"Music":        true,
+	"Pictures":     true,
+}
 
 type repoWalker struct {
 	maxDepth int
+	skip     map[string]bool
 	seen     map[string]bool
-	repos    []string
 }
 
-// DiscoverRepos walks roots (up to depth 4, skipping .git and hidden dirs) and
-// returns every git repository root directory found, sorted by latest activity.
-func DiscoverRepos(roots []string) []string {
-	w := &repoWalker{maxDepth: 4, seen: map[string]bool{}}
-	for _, root := range roots {
-		w.walk(root, 0)
+// WalkRepos walks roots (up to depth 4, skipping hidden directories, OS/cache
+// directories like Library and node_modules, and any names in skipNames) and
+// calls found with each top-level subfolder's discovered git repositories as
+// soon as that subfolder finishes.
+func WalkRepos(roots, skipNames []string, found func([]string)) {
+	skip := maps.Clone(skipRepoDirs)
+	for _, name := range skipNames {
+		if name != "" {
+			skip[name] = true
+		}
 	}
-	slices.SortStableFunc(w.repos, func(a, b string) int {
+	w := &repoWalker{maxDepth: 4, skip: skip, seen: map[string]bool{}}
+	for _, root := range roots {
+		w.walkRoot(root, found)
+	}
+}
+
+func (w *repoWalker) walkRoot(root string, found func([]string)) {
+	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+		if !w.seen[root] {
+			w.seen[root] = true
+			found([]string{root})
+		}
+		return
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || w.skip[e.Name()] {
+			continue
+		}
+		var batch []string
+		w.walk(filepath.Join(root, e.Name()), 1, &batch)
+		if len(batch) > 0 {
+			found(batch)
+		}
+	}
+}
+
+// DiscoverRepos walks roots (up to depth 4, skipping hidden and OS/cache dirs)
+// and returns every git repository root directory found, sorted by latest
+// activity.
+func DiscoverRepos(roots []string) []string {
+	var repos []string
+	WalkRepos(roots, nil, func(batch []string) {
+		repos = append(repos, batch...)
+	})
+	slices.SortStableFunc(repos, func(a, b string) int {
 		return Activity(b).Compare(Activity(a))
 	})
-	return w.repos
+	return repos
 }
 
-func (w *repoWalker) walk(dir string, depth int) {
+func (w *repoWalker) walk(dir string, depth int, out *[]string) {
 	if depth > w.maxDepth {
 		return
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		if !w.seen[dir] {
 			w.seen[dir] = true
-			w.repos = append(w.repos, dir)
+			*out = append(*out, dir)
 		}
 		return
 	}
@@ -426,8 +477,8 @@ func (w *repoWalker) walk(dir string, depth int) {
 		return
 	}
 	for _, e := range entries {
-		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && !skipRepoDirs[e.Name()] {
-			w.walk(filepath.Join(dir, e.Name()), depth+1)
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && !w.skip[e.Name()] {
+			w.walk(filepath.Join(dir, e.Name()), depth+1, out)
 		}
 	}
 }
